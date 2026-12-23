@@ -114,7 +114,7 @@
 **Purpose**: 通しの確認と、公開前の点検
 
 - [X] T024 FR-021 を確かめる。`skills/` の差分が T012〜T014 と T019 の範囲だけで、`sf6-coach` の全ファイル、`skills/sf6-task/SKILL.md`、`skills/sf6-task/scripts/`、`skills/sf6-task/assets/`、`skills/sf6-setup/scripts/` に変更がないことを `git diff --stat origin/main -- skills` で確かめて報告する
-- [ ] T025 （Claude）作業ブランチを push し、`specs/20261223-213238-public-install/quickstart.md` の「2. GitHub からの導入」を npm 10、11、12 で行う
+- [X] T025 （Claude）作業ブランチを push し、`specs/20261223-213238-public-install/quickstart.md` の「2. GitHub からの導入」を npm 10、11、12 で行う
 - [ ] T026 （作者）`specs/20261223-213238-public-install/quickstart.md` の「3. まっさらなユーザー環境での通し確認」を行う。迷った箇所は `README.md` を直し、その箇所をやり直す
 - [ ] T027 （Claude）PR を作った後、作者の承認を得て Gitleaks を導入し、`specs/20261223-213238-public-install/quickstart.md` の「4. 公開前の点検」を行う。調べた先頭のコミットを含め、結果を `specs/20261223-213238-public-install/audit.md` に、data-model.md の `点検の記録.日付と対象`、`点検の記録.方法`、`点検の記録.結果` に従って記録する。問題があれば公開の作業を止め、作者に報告する
 
