@@ -19,8 +19,12 @@ import public_audit as audit
 class AuditTests(unittest.TestCase):
     def test_email(self):
         for address in ("player@example.com", "test@example.org", "user@users.noreply.github.com",
-                        "noreply@github.com", "Co-Authored-By: Bot <bot@" + "noreply.anthropic.com>"):
+                        "noreply@github.com", "noreply@anthropic.com",
+                        "Co-Authored-By: Bot <bot@" + "noreply.anthropic.com>"):
             self.assertFalse(audit.text_kinds(address))
+        for address in ("player@" + "anthropic.com", "noreply@" + "sub.anthropic.com",
+                        "xnoreply@" + "anthropic.com"):
+            self.assertEqual(audit.text_kinds(address), {"メール"})
         private = "player@" + "mail.invalid"
         self.assertEqual(audit.text_kinds("player@example.com " + private), {"メール"})
         self.assertTrue(audit.text_kinds("Co-Authored-By: Player " + private))
@@ -126,7 +130,9 @@ class AuditTests(unittest.TestCase):
         for address, expected in [(b"hidden@" + b"workstation", True),
                                   (b"hidden@" + b"localhost", True),
                                   (b"hidden@" + b"example.org", False),
-                                  (b"noreply@" + b"github.com", False)]:
+                                  (b"noreply@" + b"github.com", False),
+                                  (b"noreply@" + b"anthropic.com", False),
+                                  (b"hidden@" + b"anthropic.com", True)]:
             identity = b"Test <" + address + b">"
             log = b"abc\0" + identity + b"\0" + identity + b"\0ok\0"
             tag = b"object abc\ntype commit\ntag v1\ntagger " + identity + b" 0 +0000\n\nok"
