@@ -2,7 +2,7 @@
 # shared: はローカルと CI、ci: は CI のみ、接頭辞なしはローカルのみ。
 shared: $c = Get-Content -Raw -Encoding UTF8 .specify/memory/constitution.md; if (-not $c -or $c -match '\[(PROJECT_NAME|PRINCIPLE_[0-9]+_[A-Z_]+)\]') { throw '憲章が未記入です' }
 shared: foreach ($a in '.agents', '.claude') { foreach ($s in 'constitution', 'specify', 'clarify', 'checklist', 'plan', 'tasks', 'analyze', 'implement', 'converge') { if (-not (Get-Content -Raw "$a/skills/speckit-$s/SKILL.md")) { throw "空です: $a $s" } } }
-shared: foreach ($f in 'AGENTS.md', 'README.md') { if (-not (Select-String -Quiet -SimpleMatch 'harness/verify.ps1' $f)) { throw "検証コマンドの記載がありません: $f" } }
+shared: foreach ($f in 'AGENTS.md', 'docs/development.md') { if (-not (Select-String -Quiet -SimpleMatch 'harness/verify.ps1' $f)) { throw "検証コマンドの記載がありません: $f" } }
 shared: if ((Get-Content -Encoding UTF8 CLAUDE.md) -cnotcontains '@AGENTS.md') { throw 'CLAUDE.md に @AGENTS.md がありません' }
 shared: foreach ($s in 'grilling', 'project-orchestrator', 'spec-archive', 'vulnerability-response') { $h = foreach ($a in '.agents', '.claude') { $d = (Resolve-Path "$a/skills/$s").Path; (Get-ChildItem $d -Recurse -File | ForEach-Object { $_.FullName.Substring($d.Length) + (Get-FileHash $_.FullName).Hash }) -join '|' }; if (-not $h[0] -or $h[0] -ne $h[1]) { throw ".agents と .claude の内容が違います: $s" } }
 if ((Resolve-Path (git rev-parse --show-toplevel)).Path -ne (Get-Location).Path) { throw 'Git のルートと一致しません' }
@@ -14,3 +14,5 @@ shared: py -3 harness/requirements.py
 shared: py -3 harness/spec-lifecycle.py
 shared: $bad = Get-ChildItem harness, skills, .agents, .claude, .specify -Recurse -Filter *.ps1 | Where-Object { [IO.File]::ReadAllText($_.FullName) -match '[^\x00-\x7F]' }; if ($bad) { throw "ASCII 以外を含む .ps1: $($bad.FullName -join ', ')" }
 shared: node --check bin/install.js
+shared: node --test tests/install.test.js tests/content.test.js tests/vault.test.js
+shared: py -3 -X utf8 tests/test_public_audit.py

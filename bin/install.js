@@ -11,6 +11,8 @@ const pkg = require('../package.json');
 const source = path.join(__dirname, '..', 'skills');
 const names = fs.readdirSync(source).filter(n => fs.existsSync(path.join(source, n, 'SKILL.md')));
 
+if (process.platform !== 'win32') fail('このスキルは Windows 専用です。');
+
 const args = process.argv.slice(2);
 const known = ['--link', '--uninstall', '--force', '--home'];
 let home = os.homedir();
@@ -22,6 +24,10 @@ for (let i = 0; i < args.length; i++) {
   if (!home || !path.isAbsolute(home)) fail('--home には絶対パスを指定してください');
 }
 if (flags.has('--link') && flags.has('--uninstall')) fail('--link と --uninstall は同時に使えません');
+
+if (flags.has('--link') && !fs.existsSync(path.join(__dirname, '..', '.git'))) {
+  fail('--link は開発用のリポジトリでだけ使えます。');
+}
 
 function fail(message) { console.error(message); process.exit(1); }
 
@@ -58,6 +64,40 @@ function remove(dest, now) {
   else if (now.kind === 'dir') fs.rmSync(dest, { recursive: true });
 }
 
+function replace(from, dest, now, link) {
+  const work = fs.mkdtempSync(dest + '.tmp-');
+  const next = path.join(work, 'next');
+  const previous = path.join(work, 'previous');
+  let saved = false;
+  try {
+    if (link) fs.symlinkSync(from, next, 'junction');
+    else {
+      fs.cpSync(from, next, { recursive: true });
+      const mark = { package: pkg.name, version: pkg.version, digest: digest(next) };
+      fs.writeFileSync(path.join(next, MARK), JSON.stringify(mark, null, 2) + '\n');
+    }
+    if (now.kind !== 'none') {
+      fs.renameSync(dest, previous);
+      saved = true;
+    }
+    try {
+      fs.renameSync(next, dest);
+    } catch (error) {
+      if (saved) {
+        fs.renameSync(previous, dest);
+        saved = false;
+      }
+      throw error;
+    }
+    saved = false;
+    remove(previous, now);
+  } finally {
+    // 復元にも失敗した場合は退避分を残す。
+    if (saved) console.error('前の版の退避先: ' + previous);
+    else fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
 let skipped = 0;
 for (const root of ['.claude', '.agents']) {
   const dir = path.join(home, root, 'skills');
@@ -66,7 +106,7 @@ for (const root of ['.claude', '.agents']) {
     const from = path.join(source, name);
     const now = inspect(dest, name);
     if (now.kind !== 'none' && !now.ours && !flags.has('--force')) {
-      console.error(`飛ばしました: ${dest}\n  ${now.why}。置き換えてよければ --force を付けてください`);
+      console.error(`飛ばしました: ${dest}\n  ${now.why}。--force を付けると編集内容が失われます。必要なファイルを別の場所に保存してから実行してください`);
       skipped++;
       continue;
     }
@@ -75,22 +115,19 @@ for (const root of ['.claude', '.agents']) {
       continue;
     }
     fs.mkdirSync(dir, { recursive: true });
-    if (flags.has('--link')) {
-      remove(dest, now);
-      fs.symlinkSync(from, dest, 'junction');
-      console.log(`リンクしました: ${dest}`);
-      continue;
-    }
-    // 途中で失敗しても今の版を失わないよう、別名で用意してから入れ替える。
-    const temp = path.join(dir, `.${name}.tmp-${process.pid}`);
+    const link = flags.has('--link');
     try {
-      fs.cpSync(from, temp, { recursive: true });
-      fs.writeFileSync(path.join(temp, MARK), JSON.stringify({ package: pkg.name, version: pkg.version, digest: digest(temp) }, null, 2) + '\n');
-      remove(dest, now);
-      fs.renameSync(temp, dest);
-    } finally { fs.rmSync(temp, { recursive: true, force: true }); }
-    console.log(`入れました: ${dest}（${pkg.version}）`);
+      replace(from, dest, now, link);
+    } catch (error) {
+      fail('入れ替えに失敗しました: ' + dest + '\n' + error.message);
+    }
+    const action = link ? 'リンクしました' : '入れました';
+    console.log(`${action}: ${dest}（${pkg.version}）`);
   }
 }
 if (skipped) process.exit(1);
-if (!flags.has('--uninstall')) console.log('ClaudeとCodexは、新しいセッションから使えます。');
+if (!flags.has('--uninstall')) {
+  console.log('Claude または Codex で新しいセッションを始めてください。');
+  console.log('例「リュウの保管庫を作って」');
+  console.log('README: https://github.com/Taiki2523/sf6-teacher#readme');
+}

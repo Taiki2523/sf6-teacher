@@ -1,0 +1,31 @@
+# 開発者向けの手順
+
+リポジトリのルートで Windows PowerShell を開く。Node.js 18 以降を使う。
+
+## 手元の版を入れる
+
+コピーするには `node bin/install.js` を実行する。開発中は `node bin/install.js --link` で `skills/` にリンクすると、編集がすぐに反映される。リポジトリの場所を変えたらリンクを作り直す。外すには `node bin/install.js --uninstall` を使う。
+
+## 直すとき
+
+- `skills/` を編集したら、`package.json` の `version` を上げて `node bin/install.js` を実行する。`--link` で入れた場合は実行しなくてよい。
+- ひな形の `.gitignore` は `_gitignore` という名前で置く。npmが `.gitignore` を配布物から除くため。
+- `skills/sf6-setup/assets/vault/` は新しい保管庫のひな形。直しても、作成済みの保管庫には反映されない。
+- スキルとひな形に、特定のキャラの技名やルール、本人の記録を入れない。キャラで変わる内容は、各保管庫の `キャラ設定.md` に書く。
+- `.ps1` はASCII文字だけで書く。Windows PowerShell 5.1が、BOMのないUTF-8を読み違えるため。
+
+Windowsと、Git 2.28以降を前提にしている。
+
+## 開発環境
+
+[ai-template](https://github.com/Taiki2523/ai-template) 0.3.0 と Spec Kit 1.4.3 を、Windows PowerShell 用に直して使う。WSL と Git Bash は使わない。規約は `AGENTS.md`、ClaudeとCodexの分担は `CLAUDE.md`、原則は `.specify/memory/constitution.md` にある。
+
+必要なもの：Python 3.9 以降（`py` で起動できること）、uv、GitHub CLI、jq、Codex CLI、GitHubの `origin`、`gh auth login` でのログイン。
+
+変更後の検証は次を実行する。検査の一覧は `harness/checks` に書く。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File harness/verify.ps1
+```
+
+ai-template付属の `/ai-template-setup` と `/ai-template-verify` は bash 前提なので、このリポジトリには使わない。新しい版にするときは、テンプレートの差分を見て手で反映する。
