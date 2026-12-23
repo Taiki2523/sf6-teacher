@@ -2,7 +2,7 @@
 
 `今日のタスク.html` の見た目の基準。実装は [template.html](../assets/template.html)。
 
-元資料は [VoltAgent/awesome-design-md の HashiCorp 分析](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/hashicorp/DESIGN.md)（MIT License, Copyright (c) 2026 VoltAgent）。2026-12-23に参照し、練習用の1カラム画面に必要な部分を選んで調整した。ここにない部品が必要になったら元資料を見る。
+元資料は [VoltAgent/awesome-design-md の HashiCorp 分析](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/hashicorp/DESIGN.md)（[MIT License](DESIGN-LICENSE.txt), Copyright (c) 2026 VoltAgent）。2026-12-23に参照し、練習用の1カラム画面に必要な部分を選んで調整した。ここにない部品が必要になったら元資料を見る。
 
 ## 基本
 
