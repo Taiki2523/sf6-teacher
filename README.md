@@ -42,3 +42,17 @@ sf6-skills.cmd
 - `.ps1` はASCII文字だけで書く。Windows PowerShell 5.1が、BOMのないUTF-8を読み違えるため。
 
 Windowsと、Git 2.28以降を前提にしている。
+
+## 開発環境
+
+[ai-template](https://github.com/Taiki2523/ai-template) 0.3.0 と Spec Kit 1.4.3 を、Windows PowerShell 用に直して使う。WSL と Git Bash は使わない。規約は `AGENTS.md`、ClaudeとCodexの分担は `CLAUDE.md`、原則は `.specify/memory/constitution.md` にある。
+
+必要なもの：Python 3（`py` で起動できること）、uv、GitHub CLI、jq、Codex CLI、GitHubの `origin`、`gh auth login` でのログイン。
+
+変更後の検証は次を実行する。検査の一覧は `harness/checks` に書く。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File harness/verify.ps1
+```
+
+ai-template付属の `/ai-template-setup` と `/ai-template-verify` は bash 前提なので、このリポジトリには使わない。新しい版にするときは、テンプレートの差分を見て手で反映する。
