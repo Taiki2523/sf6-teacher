@@ -45,7 +45,7 @@ Gitleaks の導入は、作者の承認を得てから行う。次の順に実�
    git fetch --prune --tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/pull/*/head:refs/remotes/pull/*"
    ```
 
-2. 個人情報と記録を調べる。同時に、ファイル以外の文章（コミットとタグのメッセージ、PR と Issue の文章）を一時ファイルに書き出す。取得できない対象があれば終了コード 2 になり、一時ファイルは作られない。
+2. 個人情報と記録を調べる。同時に、ファイル以外の文章（コミットとタグのメッセージ、PR と Issue の文章）を一時ファイルに書き出す。取得できない対象があれば終了コード 2 になり、一時ファイルは作られない。前回の一時ファイルが残っている場合も止まるので、消してからやり直す。
 
    ```powershell
    py -3 -X utf8 harness/public_audit.py --export-text "$env:TEMP\sf6-audit\text.txt"

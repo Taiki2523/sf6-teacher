@@ -2,10 +2,12 @@
 import argparse
 import codecs
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from tempfile import NamedTemporaryFile
 
 EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@([\w-]+(?:\.[\w-]+)+)", re.ASCII)
 USER_DIR = re.compile(r"""[a-z]:[\\/]+users[\\/]+[^\\/\s<>「」"'`]""", re.I)
@@ -21,6 +23,7 @@ class Result:
     prs: int = 0
     issues: int = 0
     found: bool = False
+    non_commit_ref: bool = False
     texts: list = field(default=None, repr=False)
 
     def inspect_text(self, oid, label, text):
@@ -153,6 +156,8 @@ def history(result):
             result.inspect_text(tag, "タグメッセージ", decode(message))
             result.tags += 1
             kind, oid = fields[b"type"], fields[b"object"]
+        if kind in (b"tree", b"blob"):
+            result.non_commit_ref = True
         if kind == b"tree":
             trees.append(("-", decode(oid)))
         elif kind == b"blob":
@@ -213,6 +218,26 @@ def github(result):
                 result.inspect_text("-", f"{location} {label}{index}", body(comment))
 
 
+def export_text(target, texts):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
+    try:
+        with NamedTemporaryFile("w", dir=target.parent, encoding="utf-8",
+                                newline="\n", delete=False) as stream:
+            temp = Path(stream.name)
+            for text in texts:
+                stream.write(text + "\n")
+        # Windows の rename は既存の宛先を上書きしない。
+        if os.name == "nt":
+            temp.rename(target)
+            temp = None
+        else:
+            os.link(temp, target)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export-text", type=Path, help="ファイル以外の文章をリポジトリ外に保存")
@@ -222,7 +247,9 @@ def main(argv=None):
             if target.resolve().is_relative_to(ROOT) or target.is_symlink():
                 print("書き出し先にはリポジトリ外の通常ファイルを指定してください。")
                 return 2
-            target.unlink(missing_ok=True)
+            if target.exists():
+                print("書き出し先が既に存在します。")
+                return 2
         except (OSError, RuntimeError, ValueError):
             print("書き出し先を準備できません。")
             return 2
@@ -234,12 +261,11 @@ def main(argv=None):
             check(result)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
             incomplete.append(label)
+    if result.non_commit_ref:
+        incomplete.append("コミットを経由しない ref の Gitleaks 点検")
     if target is not None and not incomplete:
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("x", encoding="utf-8", newline="\n") as stream:
-                for text in result.texts:
-                    stream.write(text + "\n")
+            export_text(target, result.texts)
         except (OSError, ValueError):
             print("書き出しに失敗しました。")
             return 2

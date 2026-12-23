@@ -123,6 +123,32 @@ class AuditTests(unittest.TestCase):
         self.assertIn("outer", result.texts)
         self.assertEqual(result.texts[-1], "inner\n" + private.decode())
 
+    @patch.object(audit, "run")
+    def test_non_commit_refs_are_scanned_but_incomplete(self, run):
+        private = b"hidden@" + b"mail.invalid"
+        blob = b"def blob %d\n" % len(private) + private + b"\n"
+        issue = dict(number=1, title="ok", body=None)
+        for ref in (b"tree abc", b"blob def"):
+            for nested in (False, True):
+                responses = [b"false", b""]
+                if nested:
+                    kind, oid = ref.split()
+                    responses.extend([b"tag aaa", b"object bbb\ntype tag\n\nouter",
+                                      b"object %s\ntype %s\n\ninner" % (oid, kind)])
+                else:
+                    responses.append(ref)
+                if ref.startswith(b"tree"):
+                    responses.append(b"100644 blob def\tnote.md\0")
+                run.side_effect = responses + [blob, json.dumps([[issue]]).encode(), b"[]"]
+                with self.subTest(ref=ref, nested=nested), TemporaryDirectory() as folder:
+                    target = Path(folder) / "text.txt"
+                    with redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(audit.main(["--export-text", str(target)]), 2)
+                    self.assertIn("メール", output.getvalue())
+                    self.assertIn("Issue 1 件", output.getvalue())
+                    self.assertIn("Gitleaks 点検 未確認", output.getvalue())
+                    self.assertFalse(target.exists())
+
     @patch.object(audit, "history")
     @patch.object(audit, "run")
     def test_empty(self, run, history):
@@ -170,13 +196,12 @@ class AuditTests(unittest.TestCase):
 
     @patch.object(audit, "history")
     @patch.object(audit, "run")
-    def test_failed_fetch_removes_previous_export(self, run, history):
+    def test_failed_fetch_prevents_export(self, run, history):
         pr = dict(number=1, title="ok", body=None, pull_request={})
         responses = [json.dumps([[pr]]).encode(), b"[[]]", b"[[]]"]
         with TemporaryDirectory() as folder:
             target = Path(folder) / "text.txt"
             for index in range(4):
-                target.write_text("old", encoding="utf-8")
                 run.side_effect = responses[:index] + [subprocess.CalledProcessError(1, "hidden")]
                 with self.subTest(index=index), redirect_stdout(io.StringIO()) as output:
                     self.assertEqual(audit.main(["--export-text", str(target)]), 2)
@@ -195,13 +220,34 @@ class AuditTests(unittest.TestCase):
         self.assertIn("Git 未確認", output.getvalue())
 
     @patch.object(audit, "run")
-    def test_export_write_failure(self, run):
-        run.side_effect = [b"false", b"", b"", b"[[]]"]
+    def test_existing_target_stops_before_checks(self, run):
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            target = Path(folder) / "text.txt"
+            target.write_bytes(b"old")
+            for path in (target, Path(folder)):
+                self.assertEqual(audit.main(["--export-text", str(path)]), 2)
+            self.assertEqual(target.read_bytes(), b"old")
+            run.assert_not_called()
+
+    @patch.object(audit, "history")
+    @patch.object(audit, "github")
+    def test_target_created_during_checks(self, github, history):
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            target = Path(folder) / "text.txt"
+            github.side_effect = lambda result: target.write_bytes(b"keep")
+            self.assertEqual(audit.main(["--export-text", str(target)]), 2)
+            self.assertEqual(target.read_bytes(), b"keep")
+            self.assertEqual(list(Path(folder).iterdir()), [target])
+
+    @patch.object(audit, "history")
+    @patch.object(audit, "github")
+    def test_export_write_failure(self, github, history):
+        # 1 件目を書いた後、2 件目で UTF-8 への変換に失敗させる。
+        history.side_effect = lambda result: result.texts.extend(["hidden", "\ud800"])
         with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
             target = Path(folder) / "text.txt"
-            with patch.object(Path, "open", side_effect=OSError("hidden")):
-                self.assertEqual(audit.main(["--export-text", str(target)]), 2)
-            self.assertFalse(target.exists())
+            self.assertEqual(audit.main(["--export-text", str(target)]), 2)
+            self.assertEqual(list(Path(folder).iterdir()), [])
         self.assertIn("書き出しに失敗", output.getvalue())
         self.assertNotIn("hidden", output.getvalue())
 
