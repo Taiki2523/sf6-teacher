@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { join } = require('node:path');
-const { project, temporaryHome, install } = require('./helpers');
+const { project, temporaryHome, install, copy } = require('./helpers');
 const { version } = require('../package.json');
 
 const destinations = home => ['.claude', '.agents'].flatMap(root =>
@@ -34,7 +34,7 @@ for (const force of [false, true]) {
       fs.unlinkSync(marker(foreign));
       fs.writeFileSync(join(foreign, 'SKILL.md'), '別物');
       const source = join(home, '開発', 'skills/sf6-setup');
-      fs.cpSync(join(project, 'skills/sf6-setup'), source, { recursive: true });
+      copy(join(project, 'skills/sf6-setup'), source);
       fs.copyFileSync(join(project, 'package.json'), join(home, '開発', 'package.json'));
       const original = read(join(source, 'SKILL.md'));
       fs.symlinkSync(source, link, 'junction');
@@ -114,7 +114,7 @@ test('置き換えに失敗しても前の版が残る', t => {
 test('配布物からのリンクは書き込む前に止める', t => {
   const root = temporaryHome(t);
   for (const file of ['bin', 'skills', 'package.json']) {
-    fs.cpSync(join(project, file), join(root, file), { recursive: true });
+    copy(join(project, file), join(root, file));
   }
   const home = temporaryHome(t);
   const result = install(home, ['--link'], { root });

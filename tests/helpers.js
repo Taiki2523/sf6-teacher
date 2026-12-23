@@ -6,8 +6,11 @@ const { spawnSync } = require('node:child_process');
 
 const project = path.resolve(__dirname, '..');
 
+// TEMP が RUNNER~1 のような短い名前でも、Git などが返す長い名前と比べられるようにする。
+const temp = fs.realpathSync.native(os.tmpdir());
+
 function temporaryHome(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'SF6 導入試験 '));
+  const home = fs.mkdtempSync(path.join(temp, 'SF6 導入試験 '));
   t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
   return home;
 }
@@ -28,4 +31,14 @@ function files(dir) {
   });
 }
 
-module.exports = { project, temporaryHome, install, files };
+// fs.cpSync を使わない理由は bin/install.js の copy と同じ。
+function copy(from, to) {
+  if (!fs.statSync(from).isDirectory()) {
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+    return;
+  }
+  for (const name of fs.readdirSync(from)) copy(path.join(from, name), path.join(to, name));
+}
+
+module.exports = { project, temporaryHome, install, files, copy };

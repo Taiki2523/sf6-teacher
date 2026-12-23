@@ -1,0 +1,33 @@
+name: verify
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # main のマージ条件ではこの名前で指定する。変えると、ルールセットの指定も直す必要がある。
+    name: verify (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        # Windows PowerShell 5.1。pwsh（PowerShell 7）ではない。
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Node.js と Python はランナーに入っているものを使う。前提より古ければ止める。
+      - name: Check tool versions
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          git --version
+          node -e "console.log('Node.js ' + process.version); process.exit(parseInt(process.versions.node) >= 18 ? 0 : 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Node.js 18 or later is required' }
+          py -3 -c "import sys; print('Python ' + sys.version); sys.exit(sys.version_info < (3, 9))"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.9 or later is required' }
+      - name: Run harness/verify.ps1
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File harness/verify.ps1 -Mode ci

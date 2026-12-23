@@ -37,6 +37,14 @@ function files(dir, base = dir) {
     return e.isDirectory() ? files(p, base) : [path.relative(base, p).split(path.sep).join('/')];
   }).filter(f => f !== MARK).sort();
 }
+// fs.cpSync は使わない。Node.js 22 の一部の版は、Windows で日本語を含む場所へのフォルダのコピーに失敗する。
+function copy(from, to) {
+  for (const f of files(from)) {
+    const dest = path.join(to, f);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(from, f), dest);
+  }
+}
 function digest(dir) {
   const h = crypto.createHash('sha256');
   for (const f of files(dir)) h.update(f + '\0').update(fs.readFileSync(path.join(dir, f))).update('\0');
@@ -80,7 +88,7 @@ function replace(from, dest, now, link) {
   try {
     if (link) fs.symlinkSync(from, next, 'junction');
     else {
-      fs.cpSync(from, next, { recursive: true });
+      copy(from, next);
       const mark = { package: pkg.name, version: pkg.version, digest: digest(next) };
       fs.writeFileSync(path.join(next, MARK), JSON.stringify(mark, null, 2) + '\n');
     }
