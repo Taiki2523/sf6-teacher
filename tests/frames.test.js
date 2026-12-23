@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
-const { project, temporaryHome, files } = require('./helpers');
+const { project, temporaryHome, files, copy } = require('./helpers');
 
 const scripts = path.join(project, 'skills/sf6-setup/scripts');
 const extractor = fs.readFileSync(path.join(scripts, 'extract-frames.js'), 'utf8');
@@ -82,7 +82,7 @@ function records({ lines }) {
 function newVault(t) {
   const temp = temporaryHome(t);
   const vault = path.join(temp, '試験 育成');
-  fs.cpSync(path.join(project, 'skills/sf6-setup/assets/vault/コンボ'), path.join(vault, 'コンボ'), { recursive: true });
+  copy(path.join(project, 'skills/sf6-setup/assets/vault/コンボ'), path.join(vault, 'コンボ'));
   return { temp, vault, notes: path.join(vault, 'コンボ/フレームデータ'), index: path.join(vault, 'コンボ/フレーム表.md') };
 }
 
