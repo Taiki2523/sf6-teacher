@@ -24,6 +24,14 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(audit.text_kinds("player@example.com " + private), {"メール"})
         self.assertTrue(audit.text_kinds("Co-Authored-By: Player " + private))
 
+    def test_localhost_in_text(self):
+        for name in ("player", "名前"):
+            self.assertEqual(audit.text_kinds(name + "@" + "LOCALHOST."), {"メール"})
+        for text in ("npm@" + "12", "@" + "AGENTS.md", "gitleaks@" + "latest",
+                     "@" + "staticmethod", "@" + "localhost", "player@" + "localhost-dev",
+                     "player@" + "localhost2", "player@" + "workstation"):
+            self.assertFalse(audit.text_kinds(text))
+
     def test_windows(self):
         for sep in ("\\", "\\\\", "/"):
             self.assertIn("ユーザーフォルダ", audit.text_kinds(sep.join(["D:", "Users", "sample"])))
@@ -56,7 +64,7 @@ class AuditTests(unittest.TestCase):
 
     @patch.object(audit, "run")
     def test_history(self, run):
-        private = b"hidden@" + b"mail.invalid"
+        private = b"hidden@" + b"localhost"
         log = (b"abc\0Author <" + private + b">\0Committer <other@" + b"mail.invalid>"
                b"\0message\n" + private + b"\0")
         entries = ("100644 blob def\tnote.md\0"
@@ -76,6 +84,24 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("hidden", output.getvalue())
 
         self.assertNotIn("other@", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_identity_addresses(self, run):
+        for address, expected in [(b"hidden@" + b"workstation", True),
+                                  (b"hidden@" + b"localhost", True),
+                                  (b"hidden@" + b"example.org", False),
+                                  (b"noreply@" + b"github.com", False)]:
+            identity = b"Test <" + address + b">"
+            log = b"abc\0" + identity + b"\0" + identity + b"\0ok\0"
+            tag = b"object abc\ntype commit\ntag v1\ntagger " + identity + b" 0 +0000\n\nok"
+            run.side_effect = [b"false", log, b"tag def", tag, b""]
+            result = audit.Result()
+            with redirect_stdout(io.StringIO()) as output:
+                audit.history(result)
+            self.assertEqual(result.found, expected)
+            self.assertNotIn("hidden", output.getvalue())
+            for label in ("作者", "コミッター", "タグ作成者"):
+                self.assertEqual(output.getvalue().count("\t" + label + "\t"), int(expected))
 
     @patch.object(audit, "run")
     def test_history_utf16_blobs(self, run):
@@ -159,11 +185,11 @@ class AuditTests(unittest.TestCase):
 
     @patch.object(audit, "run")
     def test_export_and_pagination(self, run):
-        private = "hidden@" + "mail.invalid"
+        private = "hidden@" + "localhost"
         log = b"abc\0Author\0Committer\0message\0"
         tag = b"object abc\ntype commit\ntag v1\ntagger Tagger 0 +0000\n\nrelease"
         pr = dict(number=7, title="提案", body="変更点", pull_request={})
-        issue = dict(number=8, title="質問", body="詳細")
+        issue = dict(number=8, title="質問", body=private)
         pages = {
             "issues?state=all&per_page=100": [[pr], [issue]],
             "issues/7/comments?per_page=100": [[dict(body="会話")]],
@@ -187,10 +213,11 @@ class AuditTests(unittest.TestCase):
             exported = target.read_text(encoding="utf-8").splitlines()
         self.assertFalse(pages)
         for text in ("Author", "Committer", "message", "release", "提案", "変更点", "会話",
-                     "意見", "差分", private, "質問", "詳細", "返答"):
+                     "意見", "差分", private, "質問", "返答"):
             self.assertIn(text, exported)
         self.assertIn("Tagger", "\n".join(exported))
         self.assertIn("PR#7 行コメント2", output.getvalue())
+        self.assertIn("Issue#8 本文", output.getvalue())
         self.assertIn("PR 1 件、Issue 1 件：検出あり", output.getvalue())
         self.assertNotIn("hidden", output.getvalue())
 
