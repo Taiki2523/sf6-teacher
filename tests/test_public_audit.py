@@ -57,7 +57,8 @@ class AuditTests(unittest.TestCase):
         for path in ("練習記録/一覧.base", "週次レビュー/週次レビュー一覧.md", "成長管理/履歴.csv",
                      "キャラ対策/画像.png", "ロードマップ/計画", "コンボ/フレームデータ/.gitkeep",
                      "アーカイブ/過去/メモ.txt", "育成プロフィール.md", "キャラ設定.md",
-                     "今日のタスク.html", "成長管理/技術別ノート/技術 対空.md"):
+                     "今日のタスク.html", "育成プロフィール.MD", "今日のタスク.HTML",
+                     "成長管理/技術別ノート/技術 対空.md"):
             with self.subTest(path=path):
                 self.assertTrue(audit.path_kinds("保管庫/" + path))
                 self.assertFalse(audit.path_kinds("skills/sf6-setup/assets/vault/" + path))

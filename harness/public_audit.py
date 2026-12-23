@@ -72,7 +72,7 @@ def path_kinds(path):
     folders = file.parts[:-1]
     # ひな形にもともとある名前だけを除き、紛れ込んだ記録は次の検査で見つける。
     template = path.startswith("skills/sf6-setup/assets/vault/")
-    if not template and (file.name in RECORD_FILES or RECORD_FOLDERS.intersection(folders)):
+    if not template and (file.name.lower() in RECORD_FILES or RECORD_FOLDERS.intersection(folders)):
         kinds.add("保管庫の記録")
     if file.suffix.lower() != ".md":
         return kinds
