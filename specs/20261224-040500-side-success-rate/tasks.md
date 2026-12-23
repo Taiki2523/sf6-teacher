@@ -74,7 +74,7 @@
 - [X] T012 `README.md` の「毎日の使い方」に、コンボの成功回数を左右別に入力できることを短く加える
 - [X] T013 `skills/sf6-setup/` と `skills/sf6-task/scripts/` に変更がないことを `git diff --stat main -- skills` で確かめ（FR-015）、`harness/verify.ps1` を実行する
 - [X] T014 `quickstart.md` の「2. 画面の確認」を行う
-- [ ] T015 `quickstart.md` の「3. 会話の確認」を Claude と Codex のそれぞれで行う（SC-003、SC-004、SC-006）
+- [X] T015 `quickstart.md` の「3. 会話の確認」を Claude と Codex のそれぞれで行う（SC-003、SC-004、SC-006）
 - [ ] T016 （利用者）`quickstart.md` の「4. 利用者の確認」を行う（SC-001、SC-005）
 
 ---
