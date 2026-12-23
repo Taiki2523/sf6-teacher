@@ -34,10 +34,12 @@ class AuditTests(unittest.TestCase):
             ("コンボ/コンボレシピ/C01.md", "コンボ"),
             ("成長管理/技術別ノート/技術 テスト.md", "技術ノート"),
             ("キャラ対策/メモ.md", "対策メモ"),
+            ("成長管理/育成プロフィール.md", "育成プロフィール"),
             ("コンボ/フレームデータ/技.md", "フレームデータ"),
         ]:
             self.assertIn(kind, audit.path_kinds("保管庫/" + path))
         for path in ("週次レビュー/週次レビュー一覧.md", "コンボ/フレームデータ/.gitkeep",
+                     "skills/sf6-setup/assets/vault/成長管理/育成プロフィール.md",
                      "skills/sf6-setup/assets/vault/成長管理/技術別ノート/技術 対空.md"):
             self.assertFalse(audit.path_kinds(path))
 
@@ -53,31 +55,78 @@ class AuditTests(unittest.TestCase):
     @patch.object(audit, "run")
     def test_history(self, run):
         private = b"hidden@" + b"mail.invalid"
-        log = b"abc\0Name <" + private + b">\0message\n" + private + b"\0"
+        log = (b"abc\0Author <" + private + b">\0Committer <other@" + b"mail.invalid>"
+               b"\0message\n" + private + b"\0")
         entries = ("100644 blob def\tnote.md\0"
                    "100644 blob def\tコンボ/C02.md\0").encode()
         blob = b"def blob %d\n" % len(private) + private + b"\n"
         run.side_effect = [b"false\n", log, b"commit abc\n", entries, blob]
+        result = audit.Result()
         with redirect_stdout(io.StringIO()) as output:
-            self.assertTrue(audit.history())
+            audit.history(result)
+        self.assertTrue(result.found)
+        self.assertEqual((result.commits, result.blobs), (1, 1))
         self.assertIn("--all", run.call_args_list[1].args)
+        self.assertIn("%cn <%ce>", run.call_args_list[1].args[-1])
         self.assertEqual(run.call_args.kwargs["data"], b"def\n")
-        for location in ("作者", "メッセージ", "note.md", "コンボ/C02.md"):
+        for location in ("作者", "コミッター", "メッセージ", "note.md", "コンボ/C02.md"):
             self.assertIn(location, output.getvalue())
         self.assertNotIn("hidden", output.getvalue())
 
-    @patch.object(audit, "history", return_value=False)
+        self.assertNotIn("other@", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_committer_only(self, run):
+        log = b"abc\0Author <a@example.org>\0Other <hidden@" + b"mail.invalid>\0ok\0"
+        run.side_effect = [b"false", log, b"", b"", b"[]"]
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(audit.main(), 1)
+        self.assertIn("コミッター", output.getvalue())
+        self.assertIn("コミット 1 件、ファイルの版 0 件、PR 0 件：検出あり", output.getvalue())
+        self.assertNotIn("hidden", output.getvalue())
+
+    @patch.object(audit, "history")
     @patch.object(audit, "run")
     def test_pr_status(self, run, history):
+        run.return_value = b"[]"
         with redirect_stdout(io.StringIO()) as output:
-            run.return_value = b"[[]]"
             self.assertEqual(audit.main(), 0)
-            run.return_value = json.dumps([[], [{"number": 7, "body": "hidden@" + "mail.invalid"}]]).encode()
+        run.assert_called_once_with("gh", "pr", "list", "--state", "all", "--limit", "1000",
+                                    "--json", "number,title,body,comments,reviews")
+        self.assertIn("PR 0 件：検出なし", output.getvalue())
+
+        private = "hidden@" + "mail.invalid"
+        pr = dict(number=7, title=private, body=private, comments=[{"body": private}],
+                  reviews=[{"body": ""}, {"body": private}])
+        run.return_value = json.dumps([pr]).encode()
+        with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(audit.main(), 1)
-            self.assertIn("PR#7", output.getvalue())
-            self.assertNotIn("hidden", output.getvalue())
-            run.side_effect = subprocess.CalledProcessError(1, "gh")
+        for label in ("題名", "本文", "コメント1", "レビュー2"):
+            self.assertIn("PR#7 " + label, output.getvalue())
+        self.assertIn("PR 1 件：検出あり", output.getvalue())
+        self.assertNotIn("hidden", output.getvalue())
+
+    @patch.object(audit, "history")
+    @patch.object(audit, "run")
+    def test_pr_limit(self, run, history):
+        prs = [dict(number=i, title="ok", body="", comments=[], reviews=[])
+               for i in range(1, 1001)]
+        prs[-1]["body"] = "hidden@" + "mail.invalid"
+        run.return_value = json.dumps(prs).encode()
+        with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(audit.main(), 2)
+        self.assertIn("PR 1000 件：検出あり", output.getvalue())
+        self.assertIn("PR 未確認", output.getvalue())
+        self.assertNotIn("問題なし", output.getvalue())
+        self.assertNotIn("hidden", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_incomplete(self, run):
+        run.side_effect = [b"true", subprocess.CalledProcessError(1, "gh")]
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(audit.main(), 2)
+        self.assertIn("Git・PR 未確認", output.getvalue())
+        self.assertNotIn("問題なし", output.getvalue())
 
 
 if __name__ == "__main__":

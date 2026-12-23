@@ -40,18 +40,24 @@ SC-001、SC-003、SC-004、SC-005、SC-006 を確かめる。AI ツールへの�
 Gitleaks の導入は、作者の承認を得てから行う。
 
 ```powershell
-git fetch origin "+refs/pull/*/head:refs/remotes/pull/*"
+git fetch --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/pull/*/head:refs/remotes/pull/*"
 ```
 
 ```powershell
 gitleaks git --log-opts="--all" --redact .
 ```
 
+PR の題名、本文、コメント、レビューも、認証情報がないか調べる。
+
+```powershell
+cmd /c "gh pr list --state all --limit 1000 --json number,title,body,comments,reviews | gitleaks stdin --redact"
+```
+
 ```powershell
 py -3 -X utf8 harness/public_audit.py
 ```
 
-期待: どちらも未解決の問題が0件。結果を `audit.md` に記録する。問題があれば公開の作業を止め、作者に報告する。
+期待: 3つの点検のすべてで、未解決の問題が0件。結果を `audit.md` に記録する。問題があれば公開の作業を止め、作者に報告する。
 
 ## 5. マージ後（この機能の範囲外）
 

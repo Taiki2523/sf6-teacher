@@ -1,12 +1,22 @@
-"""全 ref と PR 本文を点検する。検出した本文や外部コマンドのエラーは出力しない。"""
+"""全 ref と PR を点検する。検出した本文や外部コマンドのエラーは出力しない。"""
 import json
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@([\w-]+(?:\.[\w-]+)+)", re.ASCII)
 USER_DIR = re.compile(r"""[a-z]:[\\/]+users[\\/]+[^\\/\s<>「」"'`]""", re.I)
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
+PR_LIMIT = 1000
+
+
+@dataclass
+class Result:
+    commits: int = 0
+    blobs: int = 0
+    prs: int = 0
+    found: bool = False
 
 
 def text_kinds(line):
@@ -45,6 +55,8 @@ def path_kinds(path):
     if "フレームデータ" in folders:
         kinds.add("フレームデータ")
     if not path.startswith("skills/sf6-setup/assets/vault/"):
+        if file.name == "育成プロフィール.md":
+            kinds.add("育成プロフィール")
         if "技術別ノート" in folders:
             kinds.add("技術ノート")
         if "キャラ対策" in folders:
@@ -53,6 +65,8 @@ def path_kinds(path):
 
 
 def scan(commit, path, text, *, check_path=True):
+    if not isinstance(text, str):
+        raise TypeError("text")
     # 同じ行に複数の候補があっても、値は出さずに種類ごとに報告する。
     kinds = path_kinds(path) if check_path else set()
     location = "[非表示]" if text_kinds(path) else path
@@ -93,19 +107,20 @@ def blobs(objects):
             offset = end + 1
 
 
-def history():
+def history(result):
     if run("git", "rev-parse", "--is-shallow-repository").strip() != b"false":
         raise ValueError("shallow")
-    found = False
     objects = {}
     paths = set()
     trees = []
-    log = run("git", "log", "--all", "-z", "--format=%H%x00%an <%ae>%x00%B")
+    log = run("git", "log", "--all", "-z", "--format=%H%x00%an <%ae>%x00%cn <%ce>%x00%B")
     fields = log.removesuffix(b"\0").split(b"\0") if log else []
-    for index in range(0, len(fields), 3):
-        commit, author, message = map(decode, fields[index:index + 3])
-        found |= scan(commit, "作者", author)
-        found |= scan(commit, "メッセージ", message)
+    for index in range(0, len(fields), 4):
+        commit, author, committer, message = map(decode, fields[index:index + 4])
+        result.found |= scan(commit, "作者", author)
+        result.found |= scan(commit, "コミッター", committer)
+        result.found |= scan(commit, "メッセージ", message)
+        result.commits += 1
         trees.append((commit, commit))
 
     # コミットを経由せずに tree や blob を指すタグも対象にする。
@@ -128,40 +143,49 @@ def history():
             _, kind, oid = meta.split()
             path = decode(raw_path)
             if path not in paths:
-                found |= scan(commit, path, "")
+                result.found |= scan(commit, path, "")
                 paths.add(path)
             if kind == b"blob":
                 objects.setdefault(oid, (commit, path))
     for oid, text in blobs(objects):
         commit, path = objects[oid]
         # パスは上で調べたので、ここでは本文だけを判定する。
-        found |= scan(commit, path, text, check_path=False)
-    return found
+        result.found |= scan(commit, path, text, check_path=False)
+        result.blobs += 1
 
 
-def pull_requests():
-    pages = json.loads(run("gh", "api", "--paginate", "--slurp",
-                           "repos/{owner}/{repo}/pulls?state=all&per_page=100"))
-    if not isinstance(pages, list) or not pages:
+def pull_requests(result):
+    prs = json.loads(run("gh", "pr", "list", "--state", "all", "--limit", str(PR_LIMIT),
+                         "--json", "number,title,body,comments,reviews"))
+    if not isinstance(prs, list):
         raise ValueError("PR")
-    found = False
-    for page in pages:
-        if not isinstance(page, list):
-            raise ValueError("PR")
-        for pr in page:
-            found |= scan("-", f"PR#{int(pr['number'])}", pr["body"] or "")
-    return found
+    for pr in prs:
+        location = f"PR#{int(pr['number'])}"
+        result.found |= scan("-", location + " 題名", pr["title"])
+        result.found |= scan("-", location + " 本文", pr["body"] or "")
+        for key, label in (("comments", "コメント"), ("reviews", "レビュー")):
+            if not isinstance(pr[key], list):
+                raise ValueError(key)
+            for index, item in enumerate(pr[key], 1):
+                result.found |= scan("-", f"{location} {label}{index}", item["body"] or "")
+        result.prs += 1
+    if len(prs) >= PR_LIMIT:
+        raise ValueError("PR limit")
 
 
 def main():
-    found = incomplete = False
+    result = Result()
+    incomplete = []
     for label, check in [("Git", history), ("PR", pull_requests)]:
         try:
-            found |= check()
+            check(result)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-            print(label + " 未確認")
-            incomplete = True
-    return 2 if incomplete else int(found)
+            incomplete.append(label)
+    status = "検出あり" if result.found else "検出なし"
+    if incomplete:
+        status += "（" + "・".join(incomplete) + " 未確認）"
+    print(f"コミット {result.commits} 件、ファイルの版 {result.blobs} 件、PR {result.prs} 件：{status}")
+    return 2 if incomplete else int(result.found)
 
 
 if __name__ == "__main__":
