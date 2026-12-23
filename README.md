@@ -110,11 +110,11 @@ npx.cmd --yes --allow-git=root github:Taiki2523/sf6-teacher --force
 
 自分の PC で記録を残すために使います。この手順で外部に公開されることはありません。「名前はプレイヤー、メールは player@example.com で、この保管庫だけに設定して」のように答えます。
 
-### `dubious ownership` と出る、または Claude で記録を Git に保存できない
+### `dubious ownership` と出る、または記録を Git に保存できない
 
-Codex が別の Windows ユーザーとして保管庫を作ると、持ち主が違うため Git が保存を止めることがあります。Claude に「保管庫の持ち主を確認して、この保管庫だけ Git で使えるようにして」と頼みます。
+Codex が別の Windows ユーザーとして保管庫を作ると、持ち主が違うため Git が保存を止めることがあります。AI に「保管庫の持ち主を確認して、この保管庫だけ Git で使えるようにして」と頼みます。
 
-自分で直す場合は、**自分が Codex で作った保管庫だけ**で行ってください。エクスプローラーで `キャラ設定.md` があるフォルダを開き、上のアドレス欄に `powershell` と入力して Enter を押します。次の1行を貼り付けて Enter を押し、もう一度保存を頼みます。
+Codex に頼んでも設定できないときは、下の1行を自分で貼り付けます。**自分が Codex で作った保管庫だけ**で行ってください。エクスプローラーで `キャラ設定.md` があるフォルダを開き、上のアドレス欄に `powershell` と入力して Enter を押します。次の1行を貼り付けて Enter を押し、もう一度保存を頼みます。
 
 ```powershell
 git config --global --add safe.directory ($PWD.Path.Replace('\', '/'))

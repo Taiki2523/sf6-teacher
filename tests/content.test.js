@@ -40,7 +40,7 @@ test('困ったときの見出しと導入時の表示が一致する', () => {
   const headings = [...section.replaceAll('`', '').matchAll(/^### (.+)$/gm)].map(m => m[1]);
   assert.deepEqual(headings, ['npx.cmd や git が見つからない', '「スクリプトの実行が無効」と出る',
     'EALLOWGIT と出る', 'スキルが現れない', '「飛ばしました」と出る',
-    'Git の名前とメールアドレスを聞かれる', 'dubious ownership と出る、または Claude で記録を Git に保存できない',
+    'Git の名前とメールアドレスを聞かれる', 'dubious ownership と出る、または記録を Git に保存できない',
     'フレーム表を取り込めない', 'HTML から Obsidian へのリンクが開かない']);
   assert.ok(read('bin/install.js').includes('飛ばしました'));
 });

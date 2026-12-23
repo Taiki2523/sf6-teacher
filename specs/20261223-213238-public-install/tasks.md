@@ -115,7 +115,7 @@
 
 - [X] T024 FR-021 を確かめる。`skills/` の差分が T012〜T014 と T019 の範囲だけで、`sf6-coach` の全ファイル、`skills/sf6-task/SKILL.md`、`skills/sf6-task/scripts/`、`skills/sf6-task/assets/`、`skills/sf6-setup/scripts/` に変更がないことを `git diff --stat origin/main -- skills` で確かめて報告する
 - [X] T025 （Claude）作業ブランチを push し、`specs/20261223-213238-public-install/quickstart.md` の「2. GitHub からの導入」を npm 10、11、12 で行う
-- [ ] T026 （作者と Claude）`specs/20261223-213238-public-install/quickstart.md` の「3. 通し確認」を行う。迷った箇所は `README.md` を直し、その箇所をやり直す
+- [X] T026 （作者と Claude）`specs/20261223-213238-public-install/quickstart.md` の「3. 通し確認」を行う。迷った箇所は `README.md` を直し、その箇所をやり直す
 - [ ] T027 （Claude）PR を作った後、作者の承認を得て Gitleaks を導入し、`specs/20261223-213238-public-install/quickstart.md` の「4. 公開前の点検」を行う。調べた先頭のコミットを含め、結果を `specs/20261223-213238-public-install/audit.md` に、data-model.md の `点検の記録.日付と対象`、`点検の記録.方法`、`点検の記録.結果` に従って記録する。問題があれば公開の作業を止め、作者に報告する
 
 ---
@@ -131,6 +131,7 @@
 - [X] T030 [P] [US2] research.md の R11 に従い、`skills/sf6-coach/references/Git保存手順.md` に持ち主の違いで止まったときの手順を加える。`skills/sf6-setup/SKILL.md` の仕上げからも参照し、Codex で作った場合に利用者へ伝える1行を加える
 - [X] T031 [US3] `README.md` と `CHANGELOG.md` を、`contracts/readme.md` の更新（コンボの頼み方、`dubious ownership` の症状）に合わせる。README の1行は書き換えずに貼れる形にする
 - [X] T032 [US3] `tests/content.test.js` に、T028〜T031 の参照先があること、README の「困ったとき」に9つの症状があることを加える。README の1行を、一時フォルダの Git 設定（`GIT_CONFIG_GLOBAL`）で実行し、そのフォルダだけが登録されることも確かめる。利用者の実際の Git 設定は変えない
+- [X] T033 [US3] 会話の試験で見つかった点を直す。持ち主の違いは Codex だけを使う場合も起きるので、`README.md`、`CHANGELOG.md`、`skills/sf6-setup/SKILL.md`、`skills/sf6-coach/references/Git保存手順.md` の案内を Claude に限らない書き方にする（research.md の R11、`contracts/readme.md`）。`skills/sf6-coach/references/コンボ候補の調べ方.md` に、出典にない項目は空欄にすることを加える。`tests/content.test.js` の見出しも合わせる
 
 **Checkpoint**: Claude と Codex のどちらからでも、迷わずに始めて記録を続けられる
 
