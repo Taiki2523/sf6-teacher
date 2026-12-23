@@ -120,6 +120,22 @@
 
 ---
 
+## Phase 8: 通し確認で見つかった改善
+
+**Goal**: コンボが分からない人も始められ、Claude と Codex のどちらで作った保管庫も両方で使える
+
+**Independent Test**: FR-022〜FR-025 を、一時フォルダの保管庫での会話と Git の操作で確かめる
+
+- [X] T028 [P] [US2] `skills/sf6-coach/references/コンボ候補の調べ方.md` を research.md の R10 に従って作る。`skills/sf6-coach/SKILL.md` から参照し、「おすすめのコンボを調べて」などの頼みで使うよう `description` と本文に短く加える
+- [X] T029 [US2] `skills/sf6-setup/SKILL.md` の「4. キャラに合わせる」で、コンボの登録方法を FR-022 の3つから選んでもらうように直し、調べる場合は T028 の手順を参照する。どれを選んでも保管庫の作成は止めない
+- [X] T030 [P] [US2] research.md の R11 に従い、`skills/sf6-coach/references/Git保存手順.md` に持ち主の違いで止まったときの手順を加える。`skills/sf6-setup/SKILL.md` の仕上げからも参照し、Codex で作った場合に利用者へ伝える1行を加える
+- [X] T031 [US3] `README.md` と `CHANGELOG.md` を、`contracts/readme.md` の更新（コンボの頼み方、`dubious ownership` の症状）に合わせる。README の1行は書き換えずに貼れる形にする
+- [X] T032 [US3] `tests/content.test.js` に、T028〜T031 の参照先があること、README の「困ったとき」に9つの症状があることを加える。README の1行を、一時フォルダの Git 設定（`GIT_CONFIG_GLOBAL`）で実行し、そのフォルダだけが登録されることも確かめる。利用者の実際の Git 設定は変えない
+
+**Checkpoint**: Claude と Codex のどちらからでも、迷わずに始めて記録を続けられる
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -128,7 +144,8 @@
 - Phase 4 は、README の土台を作る T008 と、`tests/content.test.js` を作る T009 の後に進める。
 - Phase 5 は、導入スクリプトの表示が決まる T005 と、README の T015 の後に進める。
 - Phase 6 のうち、T018、T019 は Phase 2 の後、T023 は T007 の後ならいつでも進められる。T020 は T006、T013、T014 の後、T021 は T016 と T018〜T020 の後、T022 は T021 の後に進める。
-- Phase 7 は、Phase 3〜6 の後に進める。順序は T024、T025、T026、T027 とする。
+- Phase 7 は、Phase 3〜6 の後に進める。順序は T024、T025、Phase 8、T026、T027 とする。
+- T024 の変更禁止範囲は、その時点の確認に使う。Phase 8 では T028〜T030 に挙げたファイルだけを追加で変える。
 
 ### User Story Dependencies
 
