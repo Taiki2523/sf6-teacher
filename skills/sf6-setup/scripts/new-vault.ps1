@@ -6,7 +6,7 @@ function Fail([string]$m) { [Console]::Error.WriteLine("Not created: $m"); exit 
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $skill = Split-Path -Parent $PSScriptRoot
-# The skill is usually reached through a link made by install.ps1. Git and the path checks need the real folder.
+# The skill may be a copy or a link to the project. The path check below needs the real folder.
 $item = Get-Item -LiteralPath $skill
 if ($item.LinkType) { $skill = @($item.Target)[0] }
 $project = (Resolve-Path -LiteralPath (Join-Path $skill '..\..')).ProviderPath.TrimEnd('\')
@@ -24,7 +24,7 @@ if ($values.frame_source -and $values.frame_source -notmatch '^https://www\.stre
 if (-not [IO.Path]::IsPathRooted([string]$d.path) -or [string]$d.path -notmatch '^[A-Za-z]:[\\/]') { Fail 'path must be an absolute path' }
 $target = [IO.Path]::GetFullPath([string]$d.path).TrimEnd('\')
 $cmp = [StringComparison]::OrdinalIgnoreCase
-if ("$target\".StartsWith("$project\", $cmp) -or "$project\".StartsWith("$target\", $cmp)) { Fail 'the new vault must be outside the skills project' }
+if ("$target\".StartsWith("$project\", $cmp) -or "$project\".StartsWith("$target\", $cmp)) { Fail 'the new vault must be outside the skills folder' }
 if (Test-Path -LiteralPath $target) {
     if (-not (Test-Path -LiteralPath $target -PathType Container)) { Fail "$target is a file" }
     # A vault just made in Obsidian has only its settings files and a welcome note (youkoso.md).
@@ -35,13 +35,17 @@ if (Test-Path -LiteralPath $target) {
     if (Test-Path -LiteralPath $dot) { $other += @(Get-ChildItem -LiteralPath $dot -Force | Where-Object { $settings -notcontains $_.Name }) }
     if ($other) { Fail "$target already has other files: $(($other | Select-Object -First 5 | ForEach-Object { $_.Name }) -join ', ')" }
 }
+$gitFrom = [string]$d.git_from
+if ($gitFrom -and -not (Test-Path -LiteralPath (Join-Path $gitFrom '.git'))) { Fail 'git_from must be an existing vault that uses Git' }
 for ($p = Split-Path -Parent $target; $p; $p = Split-Path -Parent $p) {
     if (Test-Path -LiteralPath (Join-Path $p '.git')) { Fail "$p is a Git repository. Choose a folder outside it" }
 }
 
 [void](New-Item -ItemType Directory -Force -Path $target)
 foreach ($f in Get-ChildItem -LiteralPath $skeleton -Recurse -File -Force) {
-    $to = Join-Path $target $f.FullName.Substring($skeleton.Length + 1)
+    $name = $f.FullName.Substring($skeleton.Length + 1)
+    if ($name -eq '_gitignore') { $name = '.gitignore' }   # npm does not ship files named .gitignore
+    $to = Join-Path $target $name
     [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to))
     $t = [IO.File]::ReadAllText($f.FullName, $utf8)
     foreach ($k in $fields) { $t = $t.Replace("{{$k}}", $values[$k]) }
@@ -56,7 +60,7 @@ if ($LASTEXITCODE) { Write-Warning 'git init failed. The files were created with
 git -C $target config core.quotepath false
 foreach ($k in 'user.name', 'user.email') {
     if (-not (git -C $target config $k)) {
-        $v = git -C $project config $k
+        $v = if ($gitFrom) { git -C $gitFrom config $k }
         if ($v) { git -C $target config $k $v } else { Write-Warning "Git $k is not set" }
     }
 }

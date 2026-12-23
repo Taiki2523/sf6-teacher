@@ -8,21 +8,35 @@
 | `sf6-coach` | 練習提案、結果の記録、成長確認、週次レビュー |
 | `sf6-task` | 今日の練習メニューをHTMLにする |
 
-## 使えるようにする
+## 入れる
 
-このフォルダで一度実行する。`~/.claude/skills` と `~/.agents/skills`（Codex）に、各スキルへのリンクを作る。
+Node.js 18以降が必要。次の2つを順に実行する。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+npm.cmd install -g E:\10_Obsidian\キャラ育成
 ```
 
-スキルを追加したときと、このフォルダの名前や場所を変えたときは、もう一度実行する。切れたリンクは自動で直す。
+```powershell
+sf6-skills.cmd
+```
+
+`.cmd` を付けるのは、PowerShellの既定の設定では `npm` や `sf6-skills` だけだとスクリプトの実行がブロックされるため。
+
+`~/.claude/skills` と `~/.agents/skills`（Codex）に3つのスキルをコピーする。新しいセッションから使える。
+
+| コマンド | 動作 |
+|---|---|
+| `sf6-skills` | 入れる。もう一度実行すると今の内容に更新する |
+| `sf6-skills --link` | コピーの代わりにリンクを作る。`skills/` の編集がすぐ反映される、開発用の入れ方。フォルダ名や場所を変えたら実行し直す |
+| `sf6-skills --uninstall` | 外す |
+| `--force` を付ける | 入れた後に編集されたスキルや、同じ名前の別のスキルも置き換える |
 
 このフォルダはスキルの本体で、キャラの保管庫ではない。保管庫は、`キャミィ育成` のように別のフォルダに作る。
 
 ## 直すとき
 
-- `skills/` を編集すると、リンク経由ですべての保管庫に反映される。
+- `skills/` を編集したら、`package.json` の `version` を上げて `sf6-skills` を実行する。`--link` で入れた場合は実行しなくてよい。
+- ひな形の `.gitignore` は `_gitignore` という名前で置く。npmが `.gitignore` を配布物から除くため。
 - `skills/sf6-setup/assets/vault/` は新しい保管庫のひな形。直しても、作成済みの保管庫には反映されない。
 - スキルとひな形に、特定のキャラの技名やルール、本人の記録を入れない。キャラで変わる内容は、各保管庫の `キャラ設定.md` に書く。
 - `.ps1` はASCII文字だけで書く。Windows PowerShell 5.1が、BOMのないUTF-8を読み違えるため。

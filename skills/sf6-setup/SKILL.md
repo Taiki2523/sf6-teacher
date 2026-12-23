@@ -29,9 +29,12 @@ description: ストリートファイター6（スト6）の別キャラ用の�
   "control_type": "クラシック",
   "current_rank": "",
   "target_rank": "",
-  "frame_source": "https://www.streetfighter.com/6/ja-jp/character/ryu/frame"
+  "frame_source": "https://www.streetfighter.com/6/ja-jp/character/ryu/frame",
+  "git_from": "E:\\10_Obsidian\\キャミィ育成"
 }
 ```
+
+`git_from` には、本人の既存の保管庫を1つ指定する。Gitの作成者名とメールアドレスの設定だけを引き継ぐ。既存の保管庫がなければ省く。「Git user.name is not set」などの警告が出たら、コミットの前に本人に設定する値を聞く。
 
 `frame_source` は公式サイトのキャラページで実際のURLを確かめる。`<スキルのフォルダ>` は、この `SKILL.md` があるフォルダに置き換える。
 
