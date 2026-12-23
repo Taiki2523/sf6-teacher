@@ -51,10 +51,10 @@ Gitleaks の導入は、作者の承認を得てから行う。次の順に実�
    py -3 -X utf8 harness/public_audit.py --export-text "$env:TEMP\sf6-audit\text.txt"
    ```
 
-3. 全履歴のファイルに認証情報がないか調べる。
+3. 全履歴のファイルに認証情報がないか調べる。マージのときだけに加わった変更も含める。
 
    ```powershell
-   gitleaks git --log-opts="--all" --redact .
+   gitleaks git --log-opts="--all --diff-merges=separate" --redact .
    ```
 
 4. 2 で書き出した文章に認証情報がないか調べる。確かめたら `%TEMP%\sf6-audit` を消す。

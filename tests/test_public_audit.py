@@ -1,4 +1,5 @@
 """公開前の判定だけを、Git と GitHub に接続せずに確認する。"""
+import codecs
 import io
 import json
 import subprocess
@@ -75,6 +76,24 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("hidden", output.getvalue())
 
         self.assertNotIn("other@", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_history_utf16_blobs(self, run):
+        text = "hidden@" + "mail.invalid\n" + "\\".join(["D:", "Users", "sample"])
+        for bom, encoding in ((codecs.BOM_UTF16_LE, "utf-16-le"),
+                              (codecs.BOM_UTF16_BE, "utf-16-be")):
+            with self.subTest(encoding=encoding):
+                data = bom + text.encode(encoding) + b"\xff"
+                blob = b"def blob %d\n" % len(data) + data + b"\n"
+                log = b"abc\0Author\0Committer\0message\0"
+                entries = b"100644 blob def\tnote.md\0"
+                run.side_effect = [b"false", log, b"commit abc\n", entries, blob]
+                result = audit.Result()
+                with redirect_stdout(io.StringIO()) as output:
+                    audit.history(result)
+                self.assertTrue(result.found)
+                self.assertIn("メール", output.getvalue())
+                self.assertIn("ユーザーフォルダ", output.getvalue())
 
     @patch.object(audit, "run")
     def test_committer_only(self, run):

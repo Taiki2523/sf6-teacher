@@ -1,5 +1,6 @@
 """全 ref、PR、Issue を点検する。検出した本文や外部コマンドのエラーは出力しない。"""
 import argparse
+import codecs
 import json
 import re
 import subprocess
@@ -98,6 +99,12 @@ def decode(data):
     return data.decode("utf-8", errors="replace")
 
 
+def decode_blob(data):
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
+
+
 def blobs(objects):
     # Windows でファイルごとに Git を起動しないようにまとめて読む。
     ids = list(objects)
@@ -112,7 +119,7 @@ def blobs(objects):
             end = offset + int(size)
             if actual != oid or kind != b"blob" or data[end:end + 1] != b"\n":
                 raise ValueError("blob")
-            yield oid, decode(data[offset:end])
+            yield oid, decode_blob(data[offset:end])
             offset = end + 1
 
 
