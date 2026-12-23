@@ -14,6 +14,8 @@ LOCALHOST_EMAIL = re.compile(r"[\w.+%-]@localhost(?![\w-])", re.I)
 USER_DIR = re.compile(r"""[a-z]:[\\/]+users[\\/]+[^\\/\s<>「」"'`]""", re.I)
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 ROOT = Path(__file__).resolve().parents[1]
+RECORD_FOLDERS = {"練習記録", "週次レビュー", "成長管理", "キャラ対策", "ロードマップ", "コンボ", "アーカイブ"}
+RECORD_FILES = {"育成プロフィール.md", "キャラ設定.md", "今日のタスク.html"}
 
 
 @dataclass
@@ -67,9 +69,13 @@ def path_kinds(path):
     path = path.replace("\\", "/")
     file = PurePosixPath(path)
     kinds = text_kinds(path)
-    if file.suffix.lower() != ".md":
+    if path.startswith("skills/sf6-setup/assets/vault/"):
         return kinds
     folders = file.parts[:-1]
+    if file.name in RECORD_FILES or RECORD_FOLDERS.intersection(folders):
+        kinds.add("保管庫の記録")
+    if file.suffix.lower() != ".md":
+        return kinds
     if DATED.search(file.stem):
         if "練習記録" in folders or file.stem.startswith("練習"):
             kinds.add("練習記録")
@@ -79,13 +85,8 @@ def path_kinds(path):
         kinds.add("コンボ")
     if "フレームデータ" in folders:
         kinds.add("フレームデータ")
-    if not path.startswith("skills/sf6-setup/assets/vault/"):
-        if file.name == "育成プロフィール.md":
-            kinds.add("育成プロフィール")
-        if "技術別ノート" in folders:
-            kinds.add("技術ノート")
-        if "キャラ対策" in folders:
-            kinds.add("対策メモ")
+    if "技術別ノート" in folders:
+        kinds.add("技術ノート")
     return kinds
 
 
@@ -155,10 +156,11 @@ def history(result):
         trees.append((commit, commit))
 
     # コミットを経由せずに tree や blob を指すタグも対象にする。
-    refs = run("git", "for-each-ref", "--format=%(objecttype) %(objectname)")
+    refs = run("git", "for-each-ref", "--format=%(objecttype) %(objectname) %(refname)")
     seen_tags = set()
     for ref in refs.splitlines():
-        kind, oid = ref.split()
+        kind, oid, name = ref.split()
+        result.inspect_text(decode(oid), "ref 名", decode(name))
         while kind == b"tag" and oid not in seen_tags:
             seen_tags.add(oid)
             tag = decode(oid)
@@ -185,6 +187,8 @@ def history(result):
             if path not in paths:
                 result.found |= scan(commit, path, "")
                 paths.add(path)
+                if result.texts is not None:
+                    result.texts.append(path)
             if kind == b"blob":
                 objects.setdefault(oid, (commit, path))
     for oid, text in blobs(objects):
@@ -252,7 +256,7 @@ def export_text(target, texts):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--export-text", type=Path, help="ファイル以外の文章をリポジトリ外に保存")
+    parser.add_argument("--export-text", type=Path, help="パス、ref 名などファイル本文以外の文章をリポジトリ外に保存")
     target = parser.parse_args(argv).export_text
     if target is not None:
         try:

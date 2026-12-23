@@ -43,14 +43,25 @@ class AuditTests(unittest.TestCase):
             ("週次レビュー/週次 2026-01-01.md", "週次レビュー"),
             ("コンボ/コンボレシピ/C01.md", "コンボ"),
             ("成長管理/技術別ノート/技術 テスト.md", "技術ノート"),
-            ("キャラ対策/メモ.md", "対策メモ"),
-            ("成長管理/育成プロフィール.md", "育成プロフィール"),
+            ("練習 2026-01-01.md", "練習記録"),
+            ("週次 2026-01-01.md", "週次レビュー"),
+            ("C02.md", "コンボ"),
+            ("技術別ノート/技術 テスト.md", "技術ノート"),
+            ("フレームデータ/技.md", "フレームデータ"),
             ("コンボ/フレームデータ/技.md", "フレームデータ"),
         ]:
             self.assertIn(kind, audit.path_kinds("保管庫/" + path))
-        for path in ("週次レビュー/週次レビュー一覧.md", "コンボ/フレームデータ/.gitkeep",
-                     "skills/sf6-setup/assets/vault/成長管理/育成プロフィール.md",
-                     "skills/sf6-setup/assets/vault/成長管理/技術別ノート/技術 対空.md"):
+
+    def test_vault_paths(self):
+        for path in ("練習記録/一覧.base", "週次レビュー/週次レビュー一覧.md", "成長管理/履歴.csv",
+                     "キャラ対策/画像.png", "ロードマップ/計画", "コンボ/フレームデータ/.gitkeep",
+                     "アーカイブ/過去/メモ.txt", "育成プロフィール.md", "キャラ設定.md",
+                     "今日のタスク.html", "練習記録/練習 2026-01-01.md", "コンボ/C01.md",
+                     "成長管理/技術別ノート/技術 対空.md"):
+            with self.subTest(path=path):
+                self.assertTrue(audit.path_kinds("保管庫/" + path))
+                self.assertFalse(audit.path_kinds("skills/sf6-setup/assets/vault/" + path))
+        for path in ("docs/手順.md", "AGENTS.md", ".gitignore", "docs/コンボ一覧.md"):
             self.assertFalse(audit.path_kinds(path))
 
     def test_private_values_never_printed(self):
@@ -70,7 +81,7 @@ class AuditTests(unittest.TestCase):
         entries = ("100644 blob def\tnote.md\0"
                    "100644 blob def\tコンボ/C02.md\0").encode()
         blob = b"def blob %d\n" % len(private) + private + b"\n"
-        run.side_effect = [b"false\n", log, b"commit abc\n", entries, blob]
+        run.side_effect = [b"false\n", log, b"commit abc refs/heads/main\n", entries, blob]
         result = audit.Result()
         with redirect_stdout(io.StringIO()) as output:
             audit.history(result)
@@ -86,6 +97,26 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("other@", output.getvalue())
 
     @patch.object(audit, "run")
+    def test_export_refs_and_unique_history_paths(self, run):
+        log = b"abc\0A\0A\0new\0def\0A\0A\0old\0"
+        branch = "refs/heads/hidden@" + "mail.invalid"
+        tag = "refs/tags/private@" + "localhost"
+        refs = f"commit abc {branch}\ncommit abc {tag}\n".encode()
+        common = b"100644 blob aaa\tcommon.md\0"
+        old = common + "100644 blob aaa\t過去.txt\0".encode()
+        run.side_effect = [b"false", log, refs, common, old, b"aaa blob 2\nok\n", b"[]"]
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
+            target = Path(folder) / "text.txt"
+            self.assertEqual(audit.main(["--export-text", str(target)]), 1)
+            exported = target.read_text(encoding="utf-8").splitlines()
+        self.assertIn("%(refname)", run.call_args_list[2].args[-1])
+        self.assertEqual(output.getvalue().count("メール"), 2)
+        self.assertNotIn("hidden", output.getvalue())
+        self.assertNotIn("private", output.getvalue())
+        for value in (branch, tag, "common.md", "過去.txt"):
+            self.assertEqual(exported.count(value), 1)
+
+    @patch.object(audit, "run")
     def test_identity_addresses(self, run):
         for address, expected in [(b"hidden@" + b"workstation", True),
                                   (b"hidden@" + b"localhost", True),
@@ -94,7 +125,7 @@ class AuditTests(unittest.TestCase):
             identity = b"Test <" + address + b">"
             log = b"abc\0" + identity + b"\0" + identity + b"\0ok\0"
             tag = b"object abc\ntype commit\ntag v1\ntagger " + identity + b" 0 +0000\n\nok"
-            run.side_effect = [b"false", log, b"tag def", tag, b""]
+            run.side_effect = [b"false", log, b"tag def refs/tags/v1", tag, b""]
             result = audit.Result()
             with redirect_stdout(io.StringIO()) as output:
                 audit.history(result)
@@ -113,7 +144,7 @@ class AuditTests(unittest.TestCase):
                 blob = b"def blob %d\n" % len(data) + data + b"\n"
                 log = b"abc\0Author\0Committer\0message\0"
                 entries = b"100644 blob def\tnote.md\0"
-                run.side_effect = [b"false", log, b"commit abc\n", entries, blob]
+                run.side_effect = [b"false", log, b"commit abc refs/heads/main\n", entries, blob]
                 result = audit.Result()
                 with redirect_stdout(io.StringIO()) as output:
                     audit.history(result)
@@ -138,7 +169,8 @@ class AuditTests(unittest.TestCase):
         outer = b"object bbb\ntype tag\ntag outer\ntagger A <a@example.org> 0 +0000\n\nouter"
         inner = (b"object ccc\ntype blob\ntag inner\ntagger B <" + private +
                  b"> 0 +0000\n\ninner\n" + private)
-        run.side_effect = [b"false", b"", b"tag aaa\ntag bbb\n", outer, inner, b"ccc blob 2\nok\n"]
+        refs = b"tag aaa refs/tags/outer\ntag bbb refs/tags/inner\n"
+        run.side_effect = [b"false", b"", refs, outer, inner, b"ccc blob 2\nok\n"]
         result = audit.Result(texts=[])
         with redirect_stdout(io.StringIO()) as output:
             audit.history(result)
@@ -147,7 +179,7 @@ class AuditTests(unittest.TestCase):
         self.assertIn("bbb\tタグメッセージ", output.getvalue())
         self.assertNotIn("hidden", output.getvalue())
         self.assertIn("outer", result.texts)
-        self.assertEqual(result.texts[-1], "inner\n" + private.decode())
+        self.assertIn("inner\n" + private.decode(), result.texts)
 
     @patch.object(audit, "run")
     def test_non_commit_refs_are_scanned_but_incomplete(self, run):
@@ -159,10 +191,10 @@ class AuditTests(unittest.TestCase):
                 responses = [b"false", b""]
                 if nested:
                     kind, oid = ref.split()
-                    responses.extend([b"tag aaa", b"object bbb\ntype tag\n\nouter",
+                    responses.extend([b"tag aaa refs/tags/outer", b"object bbb\ntype tag\n\nouter",
                                       b"object %s\ntype %s\n\ninner" % (oid, kind)])
                 else:
-                    responses.append(ref)
+                    responses.append(ref + b" refs/tags/direct")
                 if ref.startswith(b"tree"):
                     responses.append(b"100644 blob def\tnote.md\0")
                 run.side_effect = responses + [blob, json.dumps([[issue]]).encode(), b"[]"]
@@ -197,7 +229,7 @@ class AuditTests(unittest.TestCase):
             "pulls/7/comments?per_page=100": [[dict(body="差分")], [dict(body=private)]],
             "issues/8/comments?per_page=100": [[dict(body="返答")]],
         }
-        git = iter([b"false", log, b"tag def\n", tag, b""])
+        git = iter([b"false", log, b"tag def refs/tags/v1\n", tag, b""])
 
         def fake_run(*args):
             if args[0] == "git":
@@ -238,7 +270,7 @@ class AuditTests(unittest.TestCase):
 
     @patch.object(audit, "run")
     def test_tag_fetch_failure_prevents_export(self, run):
-        run.side_effect = [b"false", b"", b"tag aaa\n",
+        run.side_effect = [b"false", b"", b"tag aaa refs/tags/v1\n",
                            subprocess.CalledProcessError(1, "git"), b"[[]]"]
         with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
             target = Path(folder) / "text.txt"
