@@ -1,0 +1,41 @@
+# 公開前の点検手順
+
+リポジトリのルートで Windows PowerShell を開く。GitHub CLI でログインし、Gitleaks の導入は作者の承認を得てから行う。各コマンドの直後に `$LASTEXITCODE` を確認する。0 以外ならそこで止め、作者に報告する。
+
+## 公開対象をそろえる
+
+全ブランチ、タグ、PR の履歴を取得する。
+
+```powershell
+git fetch --prune --tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/pull/*/head:refs/remotes/pull/*"
+```
+
+公開するファイルが点検対象のコミットにすべて含まれることを確認する。未コミットの変更は履歴の点検に含まれない。
+
+## 個人情報、本人の記録、フレームデータを調べる
+
+ファイル以外の文章も点検用に書き出す。リポジトリ外の専用フォルダを使い、前回の一時ファイルが残っていれば中身の出所を確認して片付ける。
+
+```powershell
+py -3 -X utf8 harness/public_audit.py --export-text "$env:TEMP\sf6-audit\text.txt"
+```
+
+終了コードは検出なしが 0、検出ありが 1、取得漏れや書き出し失敗などは 2。未確認の対象があれば書き出さない。
+
+## 認証情報を調べる
+
+マージ時だけの変更を含む全履歴を調べる。
+
+```powershell
+gitleaks git --log-opts="--all --diff-merges=separate" --redact .
+```
+
+コミット、タグ、PR、Issue などから書き出した文章も調べる。
+
+```powershell
+gitleaks dir --redact "$env:TEMP\sf6-audit"
+```
+
+## 結果を残す
+
+点検用の一時ファイルは中断時も含めて使用後に片付ける。日付、各ブランチやタグ、PR の先頭コミット、対象件数、方法、結果、公開の可否を記録する。検出した値は残さない。公開前に対象が変わったら再点検する。
