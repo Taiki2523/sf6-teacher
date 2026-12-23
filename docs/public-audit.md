@@ -1,6 +1,14 @@
 # 公開前の点検手順
 
-リポジトリのルートで Windows PowerShell を開く。GitHub CLI でログインし、Gitleaks の導入は作者の承認を得てから行う。各コマンドの直後に `$LASTEXITCODE` を確認する。0 以外ならそこで止め、作者に報告する。
+リポジトリのルートで Windows PowerShell を開く。GitHub CLI でログインし、Gitleaks の導入は作者の承認を得てから行う。各コマンドの直後に、赤いエラーが出ていないことと `$LASTEXITCODE` が 0 であることを確認する。どちらかを満たさなければそこで止め、作者に報告する。コマンドが見つからない場合、`$LASTEXITCODE` は前の値のまま変わらないので、終了コードだけで判断しない。
+
+## ツールを確かめる
+
+```powershell
+Get-Command git, py, gh, gitleaks -ErrorAction Stop | Select-Object Name, Source
+```
+
+4つすべてが表示されなければ、足りないものを入れて PowerShell を開き直す。
 
 ## 公開対象をそろえる
 
@@ -35,6 +43,8 @@ try { $env:GIT_NO_REPLACE_OBJECTS = '1'; gitleaks git --log-opts="--all --diff-m
 ```powershell
 gitleaks dir --redact "$env:TEMP\sf6-audit"
 ```
+
+Gitleaks は、どちらも最後に `no leaks found` と表示されたことを確かめる。
 
 ## 結果を残す
 
