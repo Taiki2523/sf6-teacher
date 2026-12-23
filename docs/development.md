@@ -28,4 +28,6 @@ Windowsと、Git 2.28以降を前提にしている。
 powershell -NoProfile -ExecutionPolicy Bypass -File harness/verify.ps1
 ```
 
+PR では GitHub Actions（`.github/workflows/verify.yml`）が Windows 上で `harness/verify.ps1 -Mode ci` を実行する。対象は `harness/checks` の `shared: ` と `ci: ` の行だけなので、手元での検証も省かない。
+
 ai-template付属の `/ai-template-setup` と `/ai-template-verify` は bash 前提なので、このリポジトリには使わない。新しい版にするときは、テンプレートの差分を見て手で反映する。
