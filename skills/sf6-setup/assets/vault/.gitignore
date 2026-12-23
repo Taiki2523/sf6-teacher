@@ -1,0 +1,12 @@
+# Obsidian の端末ごとの作業状態とキャッシュ
+/.obsidian/workspace.json
+/.obsidian/workspace-mobile.json
+/.obsidian/cache/
+/.trash/
+
+# OS が生成するファイル
+Thumbs.db
+.DS_Store
+
+# 今日の練習メニューの表示用HTML（sf6-task が上書きする）
+/今日のタスク.html

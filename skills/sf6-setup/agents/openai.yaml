@@ -1,0 +1,4 @@
+interface:
+  display_name: "SF6保管庫の新規作成"
+  short_description: "新しいキャラの育成保管庫を別フォルダに作る"
+  default_prompt: "$sf6-setup で新しいキャラの保管庫を作ってください。"

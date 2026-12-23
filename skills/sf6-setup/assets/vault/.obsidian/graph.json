@@ -1,0 +1,58 @@
+{
+  "collapse-filter": true,
+  "search": "",
+  "showTags": false,
+  "showAttachments": false,
+  "hideUnresolved": false,
+  "showOrphans": true,
+  "collapse-color-groups": true,
+  "colorGroups": [
+    {
+      "query": "path:\"コンボ/\"",
+      "color": {
+        "a": 1,
+        "rgb": 3323499
+      }
+    },
+    {
+      "query": "path:\"練習記録/\"",
+      "color": {
+        "a": 1,
+        "rgb": 4359668
+      }
+    },
+    {
+      "query": "path:\"ロードマップ/\"",
+      "color": {
+        "a": 1,
+        "rgb": 16096818
+      }
+    },
+    {
+      "query": "path:\"キャラ対策/\"",
+      "color": {
+        "a": 1,
+        "rgb": 15291476
+      }
+    },
+    {
+      "query": "path:\"アーカイブ/\"",
+      "color": {
+        "a": 1,
+        "rgb": 9607587
+      }
+    }
+  ],
+  "collapse-display": true,
+  "showArrow": false,
+  "textFadeMultiplier": 0,
+  "nodeSizeMultiplier": 1,
+  "lineSizeMultiplier": 1,
+  "collapse-forces": false,
+  "centerStrength": 0.518713248970312,
+  "repelStrength": 10,
+  "linkStrength": 1,
+  "linkDistance": 250,
+  "scale": 0.8410179675191085,
+  "close": true
+}

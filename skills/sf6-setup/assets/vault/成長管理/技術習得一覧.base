@@ -1,0 +1,54 @@
+filters:
+  and:
+    - file.ext == "md"
+    - '!file.inFolder("テンプレート")'
+    - '!file.inFolder("アーカイブ")'
+properties:
+  note.skill_level:
+    displayName: Lv
+  note.skill_summary:
+    displayName: 手応え・観察点
+  note.skill_source:
+    displayName: 根拠
+  note.week_start:
+    displayName: 開始日
+  note.week_end:
+    displayName: 対象最終日
+  note.weekly_focus:
+    displayName: 次の重点
+views:
+  - type: table
+    name: 技術別の現在地
+    filters: 'file.inFolder("成長管理/技術別ノート") && record_type == "skill"'
+    order: [file.name, skill_level, skill_summary, skill_source]
+    sort:
+      - property: skill_level
+        direction: DESC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 228
+      note.skill_level: 58
+      note.skill_summary: 315
+  - type: table
+    name: 実戦で使えた技術
+    filters: 'file.inFolder("成長管理/技術別ノート") && record_type == "skill" && skill_level >= 3'
+    order: [file.name, skill_level, skill_summary, skill_source]
+    sort:
+      - property: skill_level
+        direction: DESC
+  - type: table
+    name: 最近の週次レビュー
+    filters: 'file.inFolder("週次レビュー") && record_type == "weekly"'
+    order: [file.name, weekly_focus, week_end]
+    sort:
+      - property: week_start
+        direction: DESC
+    limit: 4
+  - type: table
+    name: 週次レビュー一覧
+    filters: 'file.inFolder("週次レビュー") && record_type == "weekly"'
+    order: [file.name, week_start, week_end, weekly_focus]
+    sort:
+      - property: week_start
+        direction: DESC

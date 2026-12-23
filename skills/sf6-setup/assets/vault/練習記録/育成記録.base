@@ -1,0 +1,82 @@
+filters:
+  and:
+    - '!file.inFolder("テンプレート")'
+    - '!file.inFolder("アーカイブ")'
+    - file.ext == "md"
+properties:
+  note.practice_date:
+    displayName: 日付
+  note.focus:
+    displayName: 練習テーマ
+  note.next_action:
+    displayName: トレモ課題
+  note.match_action:
+    displayName: 実戦課題
+  note.next_combo:
+    displayName: コンボ詳細
+  note.match_combo:
+    displayName: コンボ詳細
+  note.opponent:
+    displayName: 相手キャラ
+  note.situation:
+    displayName: 困った場面
+  note.confirmed:
+    displayName: 確認済み
+views:
+  - type: table
+    name: 最近の練習
+    filters: record_type == "practice"
+    order:
+      - file.name
+      - practice_date
+      - focus
+      - next_action
+      - match_action
+    sort:
+      - property: practice_date
+        direction: DESC
+    limit: 10
+  - type: table
+    name: 未解決の対策
+    filters: record_type == "matchup" && confirmed != true
+    order:
+      - file.name
+      - opponent
+      - situation
+      - confirmed
+  - type: table
+    name: 対策一覧
+    filters: record_type == "matchup"
+    groupBy:
+      property: opponent
+      direction: ASC
+    order:
+      - file.name
+      - situation
+      - confirmed
+  - type: table
+    name: 次のトレモ課題
+    filters: record_type == "practice"
+    order:
+      - next_action
+      - next_combo
+      - file.name
+    sort:
+      - property: practice_date
+        direction: DESC
+    limit: 1
+    columnSize:
+      note.next_action: 459
+  - type: table
+    name: 次の実戦課題
+    filters: record_type == "practice"
+    order:
+      - match_action
+      - match_combo
+      - file.name
+    sort:
+      - property: practice_date
+        direction: DESC
+    limit: 1
+    columnSize:
+      note.match_action: 459

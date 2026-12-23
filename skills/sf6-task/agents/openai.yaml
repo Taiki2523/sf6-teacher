@@ -1,0 +1,4 @@
+interface:
+  display_name: "今日のタスク"
+  short_description: "相談で決めたスト6の練習メニューを、チェックできるHTMLにする"
+  default_prompt: "$sf6-task で今日の練習メニューをタスクHTMLにしてください。"

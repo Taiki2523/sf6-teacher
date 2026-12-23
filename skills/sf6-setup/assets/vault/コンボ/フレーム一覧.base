@@ -1,0 +1,203 @@
+filters:
+  and:
+    - file.inFolder("コンボ/フレームデータ")
+    - file.ext == "md"
+    - frame_order != null
+formulas:
+  guard: if(frame_guard_note, frame_guard_note, if(frame_guard_min == null, "—", if(frame_guard_min > 0, "+", "") + frame_guard_min.toString() + if(frame_guard_min == frame_guard_max, "", "～" + if(frame_guard_max > 0, "+", "") + frame_guard_max.toString())))
+properties:
+  file.name:
+    displayName: 技名
+  formula.guard:
+    displayName: ガード差F
+  note.frame_order:
+    displayName: 掲載順
+  note.frame_name:
+    displayName: 正式名
+  note.frame_group:
+    displayName: 分類
+  note.frame_input:
+    displayName: 入力
+  note.frame_startup:
+    displayName: 発生F
+  note.frame_active:
+    displayName: 持続F
+  note.frame_recovery:
+    displayName: 硬直F
+  note.frame_hit:
+    displayName: ヒット差F
+  note.frame_guard_min:
+    displayName: ガード最小F
+  note.frame_guard_max:
+    displayName: ガード最大F
+  note.frame_cancel:
+    displayName: キャンセル
+  note.frame_damage:
+    displayName: ダメージ
+  note.frame_attribute:
+    displayName: 属性
+  note.frame_scaling:
+    displayName: 補正
+  note.frame_drive_gain:
+    displayName: Dヒット
+  note.frame_drive_guard:
+    displayName: Dガード
+  note.frame_drive_pc:
+    displayName: Dパニカン
+  note.frame_sa:
+    displayName: SA増加
+views:
+  - type: table
+    name: 全技
+    order:
+      - file.name
+      - frame_startup
+      - formula.guard
+      - frame_hit
+      - frame_input
+      - frame_active
+      - frame_recovery
+      - frame_cancel
+      - frame_group
+    sort:
+      - property: frame_order
+        direction: ASC
+    columnSize:
+      file.name: 215
+      note.frame_input: 155
+      formula.guard: 110
+  - type: table
+    name: 発生6F以下
+    filters: frame_startup != null && frame_startup <= 6
+    order:
+      - file.name
+      - frame_startup
+      - formula.guard
+      - frame_hit
+      - frame_input
+      - frame_active
+      - frame_recovery
+      - frame_cancel
+      - frame_group
+    sort:
+      - property: frame_startup
+        direction: ASC
+      - property: frame_order
+        direction: ASC
+    columnSize:
+      file.name: 215
+      note.frame_input: 155
+      formula.guard: 110
+  - type: table
+    name: ガード時有利
+    filters: frame_guard_min != null && frame_guard_min > 0
+    order:
+      - file.name
+      - frame_startup
+      - formula.guard
+      - frame_guard_min
+      - frame_guard_max
+      - frame_hit
+      - frame_input
+      - frame_active
+      - frame_recovery
+      - frame_cancel
+      - frame_group
+    sort:
+      - property: frame_guard_min
+        direction: DESC
+      - property: frame_order
+        direction: ASC
+    columnSize:
+      file.name: 215
+      note.frame_input: 155
+      formula.guard: 110
+  - type: table
+    name: 条件次第で有利
+    filters: frame_guard_max != null && frame_guard_max > 0 && frame_guard_min <= 0
+    order:
+      - file.name
+      - frame_startup
+      - formula.guard
+      - frame_guard_min
+      - frame_guard_max
+      - frame_hit
+      - frame_input
+      - frame_active
+      - frame_recovery
+      - frame_cancel
+      - frame_group
+    sort:
+      - property: frame_guard_max
+        direction: DESC
+      - property: frame_order
+        direction: ASC
+    columnSize:
+      file.name: 215
+      note.frame_input: 155
+      formula.guard: 110
+  - type: table
+    name: ガード時−4F以下
+    filters: frame_guard_max != null && frame_guard_max <= -4
+    order:
+      - file.name
+      - frame_startup
+      - formula.guard
+      - frame_guard_min
+      - frame_guard_max
+      - frame_hit
+      - frame_input
+      - frame_active
+      - frame_recovery
+      - frame_cancel
+      - frame_group
+    sort:
+      - property: frame_guard_max
+        direction: ASC
+      - property: frame_order
+        direction: ASC
+    columnSize:
+      file.name: 215
+      note.frame_input: 155
+      formula.guard: 110
+  - type: table
+    name: 数値で絞り込み
+    order:
+      - file.name
+      - frame_startup
+      - frame_guard_min
+      - frame_guard_max
+      - frame_hit
+      - frame_input
+      - frame_group
+      - frame_active
+      - frame_recovery
+      - frame_cancel
+      - frame_attribute
+      - frame_name
+    sort:
+      - property: frame_order
+        direction: ASC
+    columnSize:
+      file.name: 215
+      note.frame_input: 155
+      formula.guard: 110
+  - type: table
+    name: ダメージとゲージ
+    order:
+      - file.name
+      - frame_damage
+      - frame_attribute
+      - frame_scaling
+      - frame_drive_gain
+      - frame_drive_guard
+      - frame_drive_pc
+      - frame_sa
+      - frame_group
+    sort:
+      - property: frame_order
+        direction: ASC
+    columnSize:
+      file.name: 215
+      note.frame_input: 155
+      formula.guard: 110

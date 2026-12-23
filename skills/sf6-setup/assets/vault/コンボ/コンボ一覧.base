@@ -1,0 +1,132 @@
+filters:
+  and:
+    - file.inFolder("コンボ/コンボレシピ")
+    - file.ext == "md"
+    - combo_id != null
+formulas:
+  starter: if(combo_recipe, combo_recipe.split("→")[0].split("（")[0].split("×")[0].trim().replace("低め", ""), "")
+  frame_key: if(combo_starter_frame, combo_starter_frame, formula.starter)
+  frame_file: if(formula.frame_key, file("コンボ/フレームデータ/" + formula.frame_key + ".md"), null)
+  move: if(formula.frame_file, formula.frame_file.asLink(formula.starter), formula.starter)
+  startup: if(formula.frame_file, formula.frame_file.properties.frame_startup, null)
+  guard_low: if(formula.frame_file, formula.frame_file.properties.frame_guard_min, null)
+  guard_high: if(formula.frame_file, formula.frame_file.properties.frame_guard_max, null)
+  guard: if(!formula.frame_file, "未登録", if(formula.frame_file.properties.frame_guard_note, formula.frame_file.properties.frame_guard_note, if(formula.guard_low == null, "—", if(formula.guard_low > 0, "+", "") + formula.guard_low.toString() + if(formula.guard_low == formula.guard_high, "", "～" + if(formula.guard_high > 0, "+", "") + formula.guard_high.toString()))))
+  priority_order: if(combo_priority == "高", "1 高", if(combo_priority == "中", "2 中", if(combo_priority == "低", "3 低", "4 未設定")))
+properties:
+  file.name:
+    displayName: ID
+  formula.priority_order:
+    displayName: 優先度順
+  formula.move:
+    displayName: 始動技
+  formula.startup:
+    displayName: 発生F
+  formula.guard:
+    displayName: ガード差F
+  note.combo_base:
+    displayName: 土台コンボ
+  note.combo_situations:
+    displayName: 始動状況
+  note.combo_recipe:
+    displayName: コンボ
+  note.combo_position:
+    displayName: 位置
+  note.combo_drive:
+    displayName: Dゲージ（本数）
+  note.combo_damage:
+    displayName: ダメージ
+  note.combo_notes:
+    displayName: 条件・メモ
+  note.combo_status:
+    displayName: 習得状況
+  note.combo_priority:
+    displayName: 優先度
+  note.combo_reason:
+    displayName: 優先度の理由
+views:
+  - type: table
+    name: 実戦使用中
+    filters: combo_status == "実戦使用中"
+    order:
+      - file.name
+      - formula.move
+      - formula.startup
+      - formula.guard
+      - combo_situations
+      - combo_recipe
+      - combo_position
+      - combo_drive
+      - combo_damage
+    sort:
+      - property: combo_id
+        direction: ASC
+    columnSize:
+      note.combo_recipe: 325
+  - type: table
+    name: これから取り入れるコンボ
+    filters:
+      and:
+        - combo_status != "実戦使用中"
+    order:
+      - file.name
+      - formula.priority_order
+      - formula.move
+      - formula.startup
+      - formula.guard
+      - combo_situations
+      - combo_position
+      - combo_drive
+      - combo_recipe
+      - combo_base
+      - combo_notes
+      - combo_status
+    sort:
+      - property: formula.priority_order
+        direction: ASC
+      - property: combo_id
+        direction: ASC
+  - type: table
+    name: 練習中
+    filters: combo_status == "練習中"
+    order:
+      - file.name
+      - formula.move
+      - formula.startup
+      - formula.guard
+      - combo_situations
+      - combo_recipe
+      - combo_base
+      - formula.priority_order
+      - combo_notes
+    sort:
+      - property: formula.priority_order
+        direction: ASC
+      - property: combo_id
+        direction: ASC
+  - type: table
+    name: 詳細・管理用
+    order:
+      - file.name
+      - combo_status
+      - combo_priority
+      - formula.move
+      - formula.startup
+      - formula.guard
+      - combo_situations
+      - combo_position
+      - combo_drive
+      - combo_damage
+      - combo_recipe
+      - combo_base
+      - combo_notes
+      - combo_reason
+    sort:
+      - property: formula.priority_order
+        direction: ASC
+      - property: combo_id
+        direction: ASC
+    columnSize:
+      note.combo_position: 110
+      note.combo_damage: 91
+      note.combo_recipe: 615
