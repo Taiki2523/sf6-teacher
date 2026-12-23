@@ -69,10 +69,10 @@ def path_kinds(path):
     path = path.replace("\\", "/")
     file = PurePosixPath(path)
     kinds = text_kinds(path)
-    if path.startswith("skills/sf6-setup/assets/vault/"):
-        return kinds
     folders = file.parts[:-1]
-    if file.name in RECORD_FILES or RECORD_FOLDERS.intersection(folders):
+    # ひな形にもともとある名前だけを除き、紛れ込んだ記録は次の検査で見つける。
+    template = path.startswith("skills/sf6-setup/assets/vault/")
+    if not template and (file.name in RECORD_FILES or RECORD_FOLDERS.intersection(folders)):
         kinds.add("保管庫の記録")
     if file.suffix.lower() != ".md":
         return kinds
@@ -85,7 +85,7 @@ def path_kinds(path):
         kinds.add("コンボ")
     if "フレームデータ" in folders:
         kinds.add("フレームデータ")
-    if "技術別ノート" in folders:
+    if not template and "技術別ノート" in folders:
         kinds.add("技術ノート")
     return kinds
 
