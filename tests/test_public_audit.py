@@ -6,6 +6,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
@@ -80,53 +81,127 @@ class AuditTests(unittest.TestCase):
         log = b"abc\0Author <a@example.org>\0Other <hidden@" + b"mail.invalid>\0ok\0"
         run.side_effect = [b"false", log, b"", b"", b"[]"]
         with redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(audit.main(), 1)
+            self.assertEqual(audit.main([]), 1)
         self.assertIn("コミッター", output.getvalue())
-        self.assertIn("コミット 1 件、ファイルの版 0 件、PR 0 件：検出あり", output.getvalue())
+        self.assertIn("コミット 1 件、タグ 0 件、ファイルの版 0 件、PR 0 件、Issue 0 件：検出あり",
+                      output.getvalue())
         self.assertNotIn("hidden", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_nested_tags(self, run):
+        private = b"hidden@" + b"mail.invalid"
+        outer = b"object bbb\ntype tag\ntag outer\ntagger A <a@example.org> 0 +0000\n\nouter"
+        inner = (b"object ccc\ntype blob\ntag inner\ntagger B <" + private +
+                 b"> 0 +0000\n\ninner\n" + private)
+        run.side_effect = [b"false", b"", b"tag aaa\ntag bbb\n", outer, inner, b"ccc blob 2\nok\n"]
+        result = audit.Result(texts=[])
+        with redirect_stdout(io.StringIO()) as output:
+            audit.history(result)
+        self.assertEqual((result.tags, result.blobs), (2, 1))
+        self.assertIn("bbb\tタグ作成者", output.getvalue())
+        self.assertIn("bbb\tタグメッセージ", output.getvalue())
+        self.assertNotIn("hidden", output.getvalue())
+        self.assertIn("outer", result.texts)
+        self.assertEqual(result.texts[-1], "inner\n" + private.decode())
 
     @patch.object(audit, "history")
     @patch.object(audit, "run")
-    def test_pr_status(self, run, history):
-        run.return_value = b"[]"
+    def test_empty(self, run, history):
+        run.return_value = b"[[]]"
         with redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(audit.main(), 0)
-        run.assert_called_once_with("gh", "pr", "list", "--state", "all", "--limit", "1000",
-                                    "--json", "number,title,body,comments,reviews")
-        self.assertIn("PR 0 件：検出なし", output.getvalue())
+            self.assertEqual(audit.main([]), 0)
+        self.assertIn("PR 0 件、Issue 0 件：検出なし", output.getvalue())
 
+    @patch.object(audit, "run")
+    def test_export_and_pagination(self, run):
         private = "hidden@" + "mail.invalid"
-        pr = dict(number=7, title=private, body=private, comments=[{"body": private}],
-                  reviews=[{"body": ""}, {"body": private}])
-        run.return_value = json.dumps([pr]).encode()
-        with redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(audit.main(), 1)
-        for label in ("題名", "本文", "コメント1", "レビュー2"):
-            self.assertIn("PR#7 " + label, output.getvalue())
-        self.assertIn("PR 1 件：検出あり", output.getvalue())
+        log = b"abc\0Author\0Committer\0message\0"
+        tag = b"object abc\ntype commit\ntag v1\ntagger Tagger 0 +0000\n\nrelease"
+        pr = dict(number=7, title="提案", body="変更点", pull_request={})
+        issue = dict(number=8, title="質問", body="詳細")
+        pages = {
+            "issues?state=all&per_page=100": [[pr], [issue]],
+            "issues/7/comments?per_page=100": [[dict(body="会話")]],
+            "pulls/7/reviews?per_page=100": [[dict(body=None)], [dict(body="意見")]],
+            "pulls/7/comments?per_page=100": [[dict(body="差分")], [dict(body=private)]],
+            "issues/8/comments?per_page=100": [[dict(body="返答")]],
+        }
+        git = iter([b"false", log, b"tag def\n", tag, b""])
+
+        def fake_run(*args):
+            if args[0] == "git":
+                return next(git)
+            self.assertEqual(args[:4], ("gh", "api", "--paginate", "--slurp"))
+            endpoint = args[4].removeprefix("repos/{owner}/{repo}/")
+            return json.dumps(pages.pop(endpoint)).encode()
+
+        run.side_effect = fake_run
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
+            target = Path(folder) / "new" / "text.txt"
+            self.assertEqual(audit.main(["--export-text", str(target)]), 1)
+            exported = target.read_text(encoding="utf-8").splitlines()
+        self.assertFalse(pages)
+        for text in ("Author", "Committer", "message", "release", "提案", "変更点", "会話",
+                     "意見", "差分", private, "質問", "詳細", "返答"):
+            self.assertIn(text, exported)
+        self.assertIn("Tagger", "\n".join(exported))
+        self.assertIn("PR#7 行コメント2", output.getvalue())
+        self.assertIn("PR 1 件、Issue 1 件：検出あり", output.getvalue())
         self.assertNotIn("hidden", output.getvalue())
 
     @patch.object(audit, "history")
     @patch.object(audit, "run")
-    def test_pr_limit(self, run, history):
-        prs = [dict(number=i, title="ok", body="", comments=[], reviews=[])
-               for i in range(1, 1001)]
-        prs[-1]["body"] = "hidden@" + "mail.invalid"
-        run.return_value = json.dumps(prs).encode()
-        with redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(audit.main(), 2)
-        self.assertIn("PR 1000 件：検出あり", output.getvalue())
-        self.assertIn("PR 未確認", output.getvalue())
-        self.assertNotIn("問題なし", output.getvalue())
+    def test_failed_fetch_removes_previous_export(self, run, history):
+        pr = dict(number=1, title="ok", body=None, pull_request={})
+        responses = [json.dumps([[pr]]).encode(), b"[[]]", b"[[]]"]
+        with TemporaryDirectory() as folder:
+            target = Path(folder) / "text.txt"
+            for index in range(4):
+                target.write_text("old", encoding="utf-8")
+                run.side_effect = responses[:index] + [subprocess.CalledProcessError(1, "hidden")]
+                with self.subTest(index=index), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(audit.main(["--export-text", str(target)]), 2)
+                    self.assertFalse(target.exists())
+                    self.assertIn("未確認", output.getvalue())
+                    self.assertNotIn("hidden", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_tag_fetch_failure_prevents_export(self, run):
+        run.side_effect = [b"false", b"", b"tag aaa\n",
+                           subprocess.CalledProcessError(1, "git"), b"[[]]"]
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
+            target = Path(folder) / "text.txt"
+            self.assertEqual(audit.main(["--export-text", str(target)]), 2)
+            self.assertFalse(target.exists())
+        self.assertIn("Git 未確認", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_export_write_failure(self, run):
+        run.side_effect = [b"false", b"", b"", b"[[]]"]
+        with TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as output:
+            target = Path(folder) / "text.txt"
+            with patch.object(Path, "open", side_effect=OSError("hidden")):
+                self.assertEqual(audit.main(["--export-text", str(target)]), 2)
+            self.assertFalse(target.exists())
+        self.assertIn("書き出しに失敗", output.getvalue())
         self.assertNotIn("hidden", output.getvalue())
+
+    @patch.object(audit, "run")
+    def test_reject_repository_path(self, run):
+        with TemporaryDirectory() as folder, patch.object(audit, "ROOT", Path(folder).resolve()):
+            target = Path(folder) / "keep.txt"
+            target.write_text("keep", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(audit.main(["--export-text", str(target)]), 2)
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+            run.assert_not_called()
 
     @patch.object(audit, "run")
     def test_incomplete(self, run):
         run.side_effect = [b"true", subprocess.CalledProcessError(1, "gh")]
         with redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(audit.main(), 2)
-        self.assertIn("Git・PR 未確認", output.getvalue())
-        self.assertNotIn("問題なし", output.getvalue())
+            self.assertEqual(audit.main([]), 2)
+        self.assertIn("Git・PR・Issue 未確認", output.getvalue())
 
 
 if __name__ == "__main__":

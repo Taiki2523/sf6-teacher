@@ -37,27 +37,33 @@ SC-001、SC-003、SC-004、SC-005、SC-006 を確かめる。AI ツールへの�
 
 ## 4. 公開前の点検
 
-Gitleaks の導入は、作者の承認を得てから行う。
+Gitleaks の導入は、作者の承認を得てから行う。次の順に実行し、どれかが終了コード 0 以外なら、そこで止めて公開しない。
 
-```powershell
-git fetch --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/pull/*/head:refs/remotes/pull/*"
-```
+1. すべてのブランチ、タグ、PR の履歴を取得する。
 
-```powershell
-gitleaks git --log-opts="--all" --redact .
-```
+   ```powershell
+   git fetch --prune --tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/pull/*/head:refs/remotes/pull/*"
+   ```
 
-PR の題名、本文、コメント、レビューも、認証情報がないか調べる。
+2. 個人情報と記録を調べる。同時に、ファイル以外の文章（コミットとタグのメッセージ、PR と Issue の文章）を一時ファイルに書き出す。取得できない対象があれば終了コード 2 になり、一時ファイルは作られない。
 
-```powershell
-cmd /c "gh pr list --state all --limit 1000 --json number,title,body,comments,reviews | gitleaks stdin --redact"
-```
+   ```powershell
+   py -3 -X utf8 harness/public_audit.py --export-text "$env:TEMP\sf6-audit\text.txt"
+   ```
 
-```powershell
-py -3 -X utf8 harness/public_audit.py
-```
+3. 全履歴のファイルに認証情報がないか調べる。
 
-期待: 3つの点検のすべてで、未解決の問題が0件。結果を `audit.md` に記録する。問題があれば公開の作業を止め、作者に報告する。
+   ```powershell
+   gitleaks git --log-opts="--all" --redact .
+   ```
+
+4. 2 で書き出した文章に認証情報がないか調べる。確かめたら `%TEMP%\sf6-audit` を消す。
+
+   ```powershell
+   gitleaks dir --redact "$env:TEMP\sf6-audit"
+   ```
+
+期待: 2〜4 のすべてで、未解決の問題が0件。結果を `audit.md` に記録する。問題があれば公開の作業を止め、作者に報告する。
 
 ## 5. マージ後（この機能の範囲外）
 

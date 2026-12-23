@@ -1,22 +1,31 @@
-"""全 ref と PR を点検する。検出した本文や外部コマンドのエラーは出力しない。"""
+"""全 ref、PR、Issue を点検する。検出した本文や外部コマンドのエラーは出力しない。"""
+import argparse
 import json
 import re
 import subprocess
-from dataclasses import dataclass
-from pathlib import PurePosixPath
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@([\w-]+(?:\.[\w-]+)+)", re.ASCII)
 USER_DIR = re.compile(r"""[a-z]:[\\/]+users[\\/]+[^\\/\s<>「」"'`]""", re.I)
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
-PR_LIMIT = 1000
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @dataclass
 class Result:
     commits: int = 0
+    tags: int = 0
     blobs: int = 0
     prs: int = 0
+    issues: int = 0
     found: bool = False
+    texts: list = field(default=None, repr=False)
+
+    def inspect_text(self, oid, label, text):
+        self.found |= scan(oid, label, text, check_path=False)
+        if self.texts is not None:
+            self.texts.append(text)
 
 
 def text_kinds(line):
@@ -117,19 +126,26 @@ def history(result):
     fields = log.removesuffix(b"\0").split(b"\0") if log else []
     for index in range(0, len(fields), 4):
         commit, author, committer, message = map(decode, fields[index:index + 4])
-        result.found |= scan(commit, "作者", author)
-        result.found |= scan(commit, "コミッター", committer)
-        result.found |= scan(commit, "メッセージ", message)
+        result.inspect_text(commit, "作者", author)
+        result.inspect_text(commit, "コミッター", committer)
+        result.inspect_text(commit, "メッセージ", message)
         result.commits += 1
         trees.append((commit, commit))
 
     # コミットを経由せずに tree や blob を指すタグも対象にする。
     refs = run("git", "for-each-ref", "--format=%(objecttype) %(objectname)")
+    seen_tags = set()
     for ref in refs.splitlines():
         kind, oid = ref.split()
-        if kind == b"tag":
-            oid = run("git", "rev-parse", decode(oid) + "^{}").strip()
-            kind = run("git", "cat-file", "-t", decode(oid)).strip()
+        while kind == b"tag" and oid not in seen_tags:
+            seen_tags.add(oid)
+            tag = decode(oid)
+            header, message = run("git", "cat-file", "tag", tag).split(b"\n\n", 1)
+            fields = dict(line.split(b" ", 1) for line in header.splitlines())
+            result.inspect_text(tag, "タグ作成者", decode(fields.get(b"tagger", b"")))
+            result.inspect_text(tag, "タグメッセージ", decode(message))
+            result.tags += 1
+            kind, oid = fields[b"type"], fields[b"object"]
         if kind == b"tree":
             trees.append(("-", decode(oid)))
         elif kind == b"blob":
@@ -154,37 +170,77 @@ def history(result):
         result.blobs += 1
 
 
-def pull_requests(result):
-    prs = json.loads(run("gh", "pr", "list", "--state", "all", "--limit", str(PR_LIMIT),
-                         "--json", "number,title,body,comments,reviews"))
-    if not isinstance(prs, list):
-        raise ValueError("PR")
-    for pr in prs:
-        location = f"PR#{int(pr['number'])}"
-        result.found |= scan("-", location + " 題名", pr["title"])
-        result.found |= scan("-", location + " 本文", pr["body"] or "")
-        for key, label in (("comments", "コメント"), ("reviews", "レビュー")):
-            if not isinstance(pr[key], list):
-                raise ValueError(key)
-            for index, item in enumerate(pr[key], 1):
-                result.found |= scan("-", f"{location} {label}{index}", item["body"] or "")
-        result.prs += 1
-    if len(prs) >= PR_LIMIT:
-        raise ValueError("PR limit")
+def api(endpoint):
+    pages = json.loads(run("gh", "api", "--paginate", "--slurp",
+                           "repos/{owner}/{repo}/" + endpoint))
+    if not isinstance(pages, list):
+        raise ValueError("pages")
+    for page in pages:
+        if not isinstance(page, list):
+            raise ValueError("page")
+        yield from page
 
 
-def main():
-    result = Result()
+def body(item):
+    return "" if item["body"] is None else item["body"]
+
+
+def github(result):
+    # Issues API は終了済みのものも含めて PR と Issue をまとめて取得できる。
+    for item in api("issues?state=all&per_page=100"):
+        number = int(item["number"])
+        is_pr = "pull_request" in item
+        if is_pr:
+            result.prs += 1
+        else:
+            result.issues += 1
+        location = f"PR#{number}" if is_pr else f"Issue#{number}"
+        result.inspect_text("-", location + " 題名", item["title"])
+        result.inspect_text("-", location + " 本文", body(item))
+        sources = [(f"issues/{number}/comments", "コメント")]
+        if is_pr:
+            sources.extend([(f"pulls/{number}/reviews", "レビュー"),
+                            (f"pulls/{number}/comments", "行コメント")])
+        for endpoint, label in sources:
+            for index, comment in enumerate(api(endpoint + "?per_page=100"), 1):
+                result.inspect_text("-", f"{location} {label}{index}", body(comment))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--export-text", type=Path, help="ファイル以外の文章をリポジトリ外に保存")
+    target = parser.parse_args(argv).export_text
+    if target is not None:
+        try:
+            if target.resolve().is_relative_to(ROOT) or target.is_symlink():
+                print("書き出し先にはリポジトリ外の通常ファイルを指定してください。")
+                return 2
+            target.unlink(missing_ok=True)
+        except (OSError, RuntimeError, ValueError):
+            print("書き出し先を準備できません。")
+            return 2
+
+    result = Result(texts=[] if target is not None else None)
     incomplete = []
-    for label, check in [("Git", history), ("PR", pull_requests)]:
+    for label, check in [("Git", history), ("PR・Issue", github)]:
         try:
             check(result)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
             incomplete.append(label)
+    if target is not None and not incomplete:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("x", encoding="utf-8", newline="\n") as stream:
+                for text in result.texts:
+                    stream.write(text + "\n")
+        except (OSError, ValueError):
+            print("書き出しに失敗しました。")
+            return 2
     status = "検出あり" if result.found else "検出なし"
     if incomplete:
         status += "（" + "・".join(incomplete) + " 未確認）"
-    print(f"コミット {result.commits} 件、ファイルの版 {result.blobs} 件、PR {result.prs} 件：{status}")
+    print(f"コミット {result.commits} 件、タグ {result.tags} 件、ファイルの版 {result.blobs} 件、"
+          f"PR {result.prs} 件、Issue {result.issues} 件：{status}")
     return 2 if incomplete else int(result.found)
 
 
