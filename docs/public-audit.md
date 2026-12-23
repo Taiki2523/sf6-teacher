@@ -24,10 +24,10 @@ py -3 -X utf8 harness/public_audit.py --export-text "$env:TEMP\sf6-audit\text.tx
 
 ## 認証情報を調べる
 
-マージ時だけの変更を含む全履歴を調べる。
+マージ時だけの変更を含む全履歴を調べる。Git の置き換え機能（`git replace`）を使っていても、元の内容を調べる。
 
 ```powershell
-gitleaks git --log-opts="--all --diff-merges=separate" --redact .
+try { $env:GIT_NO_REPLACE_OBJECTS = '1'; gitleaks git --log-opts="--all --diff-merges=separate" --redact . } finally { Remove-Item Env:GIT_NO_REPLACE_OBJECTS }
 ```
 
 コミット、タグ、PR、Issue などから書き出した文章も調べる。

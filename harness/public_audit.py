@@ -108,7 +108,8 @@ def scan(commit, path, text, *, check_path=True, identity=False):
 
 
 def run(*command, data=None):
-    return subprocess.run(command, input=data, capture_output=True, check=True).stdout
+    env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1") if command[0] == "git" else None
+    return subprocess.run(command, input=data, capture_output=True, check=True, env=env).stdout
 
 
 def decode(data):
@@ -166,6 +167,7 @@ def history(result):
             tag = decode(oid)
             header, message = run("git", "cat-file", "tag", tag).split(b"\n\n", 1)
             fields = dict(line.split(b" ", 1) for line in header.splitlines())
+            result.inspect_text(tag, "タグ名", decode(fields.get(b"tag", b"")))
             result.inspect_text(tag, "タグ作成者", decode(fields.get(b"tagger", b"")), identity=True)
             result.inspect_text(tag, "タグメッセージ", decode(message))
             result.tags += 1

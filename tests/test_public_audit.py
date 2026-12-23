@@ -2,6 +2,7 @@
 import codecs
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -180,6 +181,49 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("hidden", output.getvalue())
         self.assertIn("outer", result.texts)
         self.assertIn("inner\n" + private.decode(), result.texts)
+
+    @patch.object(audit, "run")
+    def test_embedded_tag_name(self, run):
+        # ref の名前を変えても、タグのオブジェクトには元の名前が残る。
+        private = b"hidden@" + b"mail.invalid"
+        tag = b"object abc\ntype commit\ntag " + private + b"\ntagger A <a@example.org> 0 +0000\n\nok"
+        run.side_effect = [b"false", b"", b"tag aaa refs/tags/renamed", tag]
+        result = audit.Result(texts=[])
+        with redirect_stdout(io.StringIO()) as output:
+            audit.history(result)
+        self.assertTrue(result.found)
+        self.assertIn("aaa\tタグ名", output.getvalue())
+        self.assertNotIn("hidden", output.getvalue())
+        self.assertIn(private.decode(), result.texts)
+
+    def test_replaced_objects_are_scanned_in_original_form(self):
+        private = b"hidden@" + b"mail.invalid"
+        with TemporaryDirectory() as folder:
+            env = {"GIT_DIR": str(Path(folder) / "repo.git"), "GIT_CONFIG_GLOBAL": os.devnull,
+                   "GIT_CONFIG_NOSYSTEM": "1"}
+            for role in ("AUTHOR", "COMMITTER"):
+                env[f"GIT_{role}_NAME"] = "Test"
+                env[f"GIT_{role}_EMAIL"] = "test@example.org"
+
+            def git(*args, data=b""):
+                return subprocess.run(("git",) + args, input=data, capture_output=True,
+                                      check=True).stdout.strip().decode()
+
+            with patch.dict(os.environ, env):
+                git("init", "--bare", env["GIT_DIR"])
+                commits = []
+                for data in (private, b"clean"):
+                    blob = git("hash-object", "-w", "--stdin", data=data)
+                    tree = git("mktree", data=f"100644 blob {blob}\tnote.md\n".encode())
+                    commits.append(git("commit-tree", tree, "-m", "ok"))
+                git("update-ref", "refs/heads/main", commits[0])
+                git("replace", commits[0], commits[1])
+                result = audit.Result()
+                with redirect_stdout(io.StringIO()) as output:
+                    audit.history(result)
+        self.assertTrue(result.found)
+        self.assertIn(commits[0] + "\tnote.md", output.getvalue())
+        self.assertNotIn("hidden", output.getvalue())
 
     @patch.object(audit, "run")
     def test_non_commit_refs_are_scanned_but_incomplete(self, run):

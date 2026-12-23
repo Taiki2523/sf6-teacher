@@ -35,6 +35,7 @@ for (const force of [false, true]) {
       fs.writeFileSync(join(foreign, 'SKILL.md'), '別物');
       const source = join(home, '開発', 'skills/sf6-setup');
       fs.cpSync(join(project, 'skills/sf6-setup'), source, { recursive: true });
+      fs.copyFileSync(join(project, 'package.json'), join(home, '開発', 'package.json'));
       const original = read(join(source, 'SKILL.md'));
       fs.symlinkSync(source, link, 'junction');
       const target = join(home, '別の場所');
@@ -57,6 +58,33 @@ for (const force of [false, true]) {
       assert.equal(read(join(target, 'note')), '残す');
     });
   }
+}
+
+for (const args of [[], ['--uninstall']]) {
+  test('別パッケージとリンク切れを保護する ' + args.join(' '), t => {
+    const home = temporaryHome(t);
+    const [, other, broken] = destinations(home);
+    fs.mkdirSync(join(home, '.claude', 'skills'), { recursive: true });
+    const source = join(home, '別', 'skills', 'sf6-setup');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(join(home, '別', 'package.json'), JSON.stringify({ name: 'other' }));
+    fs.writeFileSync(join(source, 'SKILL.md'), '残す');
+    const missing = join(home, '開発', 'skills', 'sf6-task');
+    fs.mkdirSync(join(home, '開発', 'skills'), { recursive: true });
+    fs.copyFileSync(join(project, 'package.json'), join(home, '開発', 'package.json'));
+    fs.symlinkSync(source, other, 'junction');
+    fs.symlinkSync(missing, broken, 'junction');
+
+    const result = install(home, args);
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /別の場所へのリンク/);
+    assert.match(result.output, /確認できません/);
+    assert.equal(fs.readlinkSync(other), source);
+    assert.equal(fs.readlinkSync(broken), missing);
+    assert.equal(install(home, [...args, '--force']).code, 0);
+    assert.equal(read(join(source, 'SKILL.md')), '残す');
+    assert.ok(!fs.existsSync(missing));
+  });
 }
 
 test('置き換えに失敗しても前の版が残る', t => {
@@ -142,8 +170,9 @@ test('飛ばした場所と理由、編集が失われる指定を知らせる',
   assert.match(result.output, /別のスキル.*--force.*編集.*失/);
 });
 
-test('開発用リンクを作って外せる', t => {
+test('開発用リンクを更新して外せる', t => {
   const home = temporaryHome(t);
+  assert.equal(install(home, ['--link']).code, 0);
   const result = install(home, ['--link']);
   assert.equal(result.code, 0, result.output);
   for (const dir of destinations(home)) {

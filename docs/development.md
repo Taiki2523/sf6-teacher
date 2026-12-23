@@ -4,7 +4,7 @@
 
 ## 手元の版を入れる
 
-コピーするには `node bin/install.js` を実行する。開発中は `node bin/install.js --link` で `skills/` にリンクすると、編集がすぐに反映される。リポジトリの場所を変えたらリンクを作り直す。外すには `node bin/install.js --uninstall` を使う。
+コピーするには `node bin/install.js` を実行する。開発中は `node bin/install.js --link` で `skills/` にリンクすると、編集がすぐに反映される。リポジトリの場所を変えると古いリンクは飛ばされるので、`node bin/install.js --link --force` で作り直す。外すには `node bin/install.js --uninstall` を使う。
 
 ## 直すとき
 
