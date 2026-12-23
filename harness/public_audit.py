@@ -10,9 +10,12 @@ from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
 
 EMAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+@([\w-]+(?:\.[\w-]+)+)", re.ASCII)
+LOCALHOST_EMAIL = re.compile(r"[\w.+%-]@localhost(?![\w-])", re.I)
 USER_DIR = re.compile(r"""[a-z]:[\\/]+users[\\/]+[^\\/\s<>「」"'`]""", re.I)
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 ROOT = Path(__file__).resolve().parents[1]
+RECORD_FOLDERS = {"練習記録", "週次レビュー", "成長管理", "キャラ対策", "ロードマップ", "コンボ", "アーカイブ"}
+RECORD_FILES = {"育成プロフィール.md", "キャラ設定.md", "今日のタスク.html"}
 
 
 @dataclass
@@ -26,26 +29,37 @@ class Result:
     non_commit_ref: bool = False
     texts: list = field(default=None, repr=False)
 
-    def inspect_text(self, oid, label, text):
-        self.found |= scan(oid, label, text, check_path=False)
+    def inspect_text(self, oid, label, text, *, identity=False):
+        self.found |= scan(oid, label, text, check_path=False, identity=identity)
         if self.texts is not None:
             self.texts.append(text)
 
 
-def text_kinds(line):
+def allowed_email(address):
+    address = address.lower()
+    domain = address.partition("@")[2]
+    return domain in {"example.com", "example.org", "example.net", "users.noreply.github.com",
+                      "noreply.github.com"} or address == "noreply@github.com"
+
+
+def text_kinds(line, *, identity=False):
     kinds = set()
     if USER_DIR.search(line):
         kinds.add("ユーザーフォルダ")
+    if identity:
+        # Git のメール欄はドメインの形式にかかわらず点検する。
+        match = re.search(r"<([^<>]+)>", line)
+        if match and not allowed_email(match[1]):
+            kinds.add("メール")
     if "@" not in line:
         return kinds
+    if LOCALHOST_EMAIL.search(line):
+        kinds.add("メール")
     for match in EMAIL.finditer(line):
-        address = match.group().lower()
-        domain = match[1].lower()
-        if domain in {"example.com", "example.org", "example.net", "users.noreply.github.com",
-                      "noreply.github.com"} or address == "noreply@github.com":
+        if allowed_email(match.group()):
             continue
         if line.lower().lstrip().startswith("co-authored-by:") and (
-                domain.startswith("noreply.") or address.startswith("noreply@")):
+                match[1].lower().startswith("noreply.") or match.group().lower().startswith("noreply@")):
             continue
         kinds.add("メール")
     return kinds
@@ -55,9 +69,13 @@ def path_kinds(path):
     path = path.replace("\\", "/")
     file = PurePosixPath(path)
     kinds = text_kinds(path)
+    folders = file.parts[:-1]
+    # ひな形にもともとある名前だけを除き、紛れ込んだ記録は次の検査で見つける。
+    template = path.startswith("skills/sf6-setup/assets/vault/")
+    if not template and (file.name.lower() in RECORD_FILES or RECORD_FOLDERS.intersection(folders)):
+        kinds.add("保管庫の記録")
     if file.suffix.lower() != ".md":
         return kinds
-    folders = file.parts[:-1]
     if DATED.search(file.stem):
         if "練習記録" in folders or file.stem.startswith("練習"):
             kinds.add("練習記録")
@@ -67,17 +85,12 @@ def path_kinds(path):
         kinds.add("コンボ")
     if "フレームデータ" in folders:
         kinds.add("フレームデータ")
-    if not path.startswith("skills/sf6-setup/assets/vault/"):
-        if file.name == "育成プロフィール.md":
-            kinds.add("育成プロフィール")
-        if "技術別ノート" in folders:
-            kinds.add("技術ノート")
-        if "キャラ対策" in folders:
-            kinds.add("対策メモ")
+    if not template and "技術別ノート" in folders:
+        kinds.add("技術ノート")
     return kinds
 
 
-def scan(commit, path, text, *, check_path=True):
+def scan(commit, path, text, *, check_path=True, identity=False):
     if not isinstance(text, str):
         raise TypeError("text")
     # 同じ行に複数の候補があっても、値は出さずに種類ごとに報告する。
@@ -88,14 +101,15 @@ def scan(commit, path, text, *, check_path=True):
         print(kind, commit, location, "-", sep="\t")
     found = bool(kinds)
     for number, line in enumerate(text.splitlines(), 1):
-        for kind in sorted(text_kinds(line)):
+        for kind in sorted(text_kinds(line, identity=identity)):
             print(kind, commit, location, number, sep="\t")
             found = True
     return found
 
 
 def run(*command, data=None):
-    return subprocess.run(command, input=data, capture_output=True, check=True).stdout
+    env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1") if command[0] == "git" else None
+    return subprocess.run(command, input=data, capture_output=True, check=True, env=env).stdout
 
 
 def decode(data):
@@ -136,23 +150,25 @@ def history(result):
     fields = log.removesuffix(b"\0").split(b"\0") if log else []
     for index in range(0, len(fields), 4):
         commit, author, committer, message = map(decode, fields[index:index + 4])
-        result.inspect_text(commit, "作者", author)
-        result.inspect_text(commit, "コミッター", committer)
+        result.inspect_text(commit, "作者", author, identity=True)
+        result.inspect_text(commit, "コミッター", committer, identity=True)
         result.inspect_text(commit, "メッセージ", message)
         result.commits += 1
         trees.append((commit, commit))
 
     # コミットを経由せずに tree や blob を指すタグも対象にする。
-    refs = run("git", "for-each-ref", "--format=%(objecttype) %(objectname)")
+    refs = run("git", "for-each-ref", "--format=%(objecttype) %(objectname) %(refname)")
     seen_tags = set()
     for ref in refs.splitlines():
-        kind, oid = ref.split()
+        kind, oid, name = ref.split()
+        result.inspect_text(decode(oid), "ref 名", decode(name))
         while kind == b"tag" and oid not in seen_tags:
             seen_tags.add(oid)
             tag = decode(oid)
             header, message = run("git", "cat-file", "tag", tag).split(b"\n\n", 1)
             fields = dict(line.split(b" ", 1) for line in header.splitlines())
-            result.inspect_text(tag, "タグ作成者", decode(fields.get(b"tagger", b"")))
+            result.inspect_text(tag, "タグ名", decode(fields.get(b"tag", b"")))
+            result.inspect_text(tag, "タグ作成者", decode(fields.get(b"tagger", b"")), identity=True)
             result.inspect_text(tag, "タグメッセージ", decode(message))
             result.tags += 1
             kind, oid = fields[b"type"], fields[b"object"]
@@ -173,6 +189,8 @@ def history(result):
             if path not in paths:
                 result.found |= scan(commit, path, "")
                 paths.add(path)
+                if result.texts is not None:
+                    result.texts.append(path)
             if kind == b"blob":
                 objects.setdefault(oid, (commit, path))
     for oid, text in blobs(objects):
@@ -240,7 +258,7 @@ def export_text(target, texts):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--export-text", type=Path, help="ファイル以外の文章をリポジトリ外に保存")
+    parser.add_argument("--export-text", type=Path, help="パス、ref 名などファイル本文以外の文章をリポジトリ外に保存")
     target = parser.parse_args(argv).export_text
     if target is not None:
         try:

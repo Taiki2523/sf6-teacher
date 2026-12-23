@@ -49,8 +49,16 @@ function inspect(dest, name) {
   try { stat = fs.lstatSync(dest); } catch (e) { if (e.code === 'ENOENT') return { kind: 'none' }; throw e; }
   if (stat.isSymbolicLink()) {
     const target = path.resolve(path.dirname(dest), fs.readlinkSync(dest));
-    const ours = path.basename(target) === name && path.basename(path.dirname(target)) === 'skills'
-      && (!fs.existsSync(target) || fs.existsSync(path.join(target, '..', 'sf6-setup', 'SKILL.md')));
+    const skills = path.dirname(target);
+    let ours = false;
+    if (path.basename(target) === name && path.basename(skills) === 'skills') {
+      try {
+        const manifest = path.join(skills, '..', 'package.json');
+        ours = fs.statSync(target).isDirectory() && JSON.parse(fs.readFileSync(manifest, 'utf8')).name === pkg.name;
+      } catch {
+        return { kind: 'link', ours: false, why: `リンク先またはパッケージ名を確認できません（${target}）` };
+      }
+    }
     return { kind: 'link', ours, why: `別の場所へのリンクです（${target}）` };
   }
   let mark;
