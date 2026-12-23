@@ -60,6 +60,18 @@ test('作成時と作成後でコンボ候補と Git 保存の手順を共有す
   assert.match(read('CHANGELOG.md'), /dubious ownership/);
 });
 
+test('左右別の記録の決まりを、提案・記録・成長評価から参照する', () => {
+  const dir = path.join(project, 'skills/sf6-coach');
+  const rules = read(path.join(dir, 'references/左右別の記録.md'));
+  assert.match(rules, /試した回数が10回以上/);
+  assert.match(rules, /差が20ポイント以上/);
+  const coach = read(path.join(dir, 'SKILL.md'));
+  const link = '[左右別の記録](references/左右別の記録.md)';
+  assert.ok(coach.split('## 相談と練習提案')[1].split('\n## ')[0].includes(link));
+  assert.ok(coach.split('## 結果報告と成長確認')[1].split('\n## ')[0].includes(link));
+  assert.ok(read(path.join(dir, 'references/成長評価.md')).includes('[左右別の記録](左右別の記録.md)'));
+});
+
 test('README の1行は日本語と空白を含む保管庫だけを許可する', t => {
   const section = readme.split('### `dubious ownership`')[1]?.split('\n##')[0];
   const line = section?.match(/```powershell\n([^\n]+)\n```/)?.[1];
