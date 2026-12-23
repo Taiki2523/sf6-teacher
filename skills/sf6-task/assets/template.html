@@ -48,6 +48,9 @@ input[type=checkbox] { accent-color: var(--accent); margin: 0; flex: none; }
 .watch dt { color: var(--ink-muted); font-size: 14px; line-height: 1.71; }
 .result { border-top: 1px solid var(--hairline-soft); padding-top: 16px; display: grid; gap: 12px; }
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sides { display: grid; gap: 12px; }
+.side { display: grid; grid-template-columns: 8.5em 1fr; gap: 4px 12px; align-items: center; }
+.side .error { grid-column: 1 / -1; }
 .field { display: grid; gap: 4px; }
 input[type=number], textarea { font: inherit; color: inherit; background: var(--surface-1); border: 1px solid var(--hairline); border-radius: 8px; padding: 10px 14px; min-height: 44px; }
 input[type=number] { width: 88px; }
@@ -64,6 +67,7 @@ input[type=number]:focus, textarea:focus { border-color: var(--accent-blue); out
   main { padding-top: 32px; }
   h1 { font-size: 28px; }
   .panel { padding: 16px; }
+  .side { grid-template-columns: 1fr; }
   .tabs { gap: 0; }
   .tabs button { flex: 1; padding: 10px 4px; }
 }
@@ -103,7 +107,12 @@ const KEY = `sf6-task:${vault}:${plan.date}`;
 let state = {};
 try { state = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
 state.tasks = state.tasks || {};
-const of = id => state.tasks[id] = Object.assign({ done: false, steps: {}, tries: '', hits: '', note: '' }, state.tasks[id]);
+const SIDES = [['p1', '1P側（右向き）'], ['p2', '2P側（左向き）']];
+const of = id => {
+  const s = Object.assign({ done: false, steps: {}, tries: '', hits: '', note: '' }, state.tasks[id]);
+  for (const [key] of SIDES) s[key] = Object.assign({ tries: '', hits: '' }, s[key]);
+  return state.tasks[id] = s;
+};
 const changed = () => {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
   refresh();
@@ -119,6 +128,18 @@ document.title = `今日のタスク ${m}/${d}`;
 if (day.toDateString() !== new Date().toDateString()) {
   $('stale').hidden = false;
   $('stale').textContent = `これは${m}月${d}日のメニューです。`;
+}
+
+// 回数の入力欄の組。コンボは向きで入力が逆になるので、左右に分ける。
+const filled = v => v.tries !== '' || v.hits !== '';
+const over = v => v.tries !== '' && v.hits !== '' && Number(v.hits) > Number(v.tries);
+function countSets(t, s) {
+  if (!t.count_label) return [];
+  if (!t.combo) return [{ v: s, name: '', where: '', label: t.count_label }];
+  const sets = SIDES.map(([key, name]) => ({ v: s[key], name, where: name, side: true, label: `${t.count_label}・${name}` }));
+  // 左右を分ける前の版で入力した回数は、どちらの側か決めつけずに残す。
+  if (filled(s)) sets.push({ v: s, name: '向きは未報告', where: '向きが未報告の分', label: `${t.count_label}（向きは未報告）` });
+  return sets;
 }
 
 // 種類ごとにタブを作る。課題のない種類は出さない。
@@ -193,50 +214,62 @@ const cards = plan.tasks.map(t => {
     el('div', {}, el('dt', { textContent: k }), ...v.map(x => el('dd', { textContent: x }))))));
 
   const result = el('div', { className: 'result' });
-  const error = el('p', { className: 'error', hidden: true, textContent: '成功回数が試した回数より多くなっています。' });
-  if (t.count_label) {
+  const sets = countSets(t, s);
+  const rows = sets.map(set => {
     const num = (key, label) => {
-      const i = el('input', { type: 'number', min: 0, step: 1, inputMode: 'numeric', value: s[key], ariaLabel: `${t.count_label}：${label}` });
-      i.oninput = () => { s[key] = i.value; changed(); };
+      const i = el('input', { type: 'number', min: 0, step: 1, inputMode: 'numeric', value: set.v[key],
+        ariaLabel: [t.count_label, set.name, label].filter(Boolean).join('：') });
+      i.oninput = () => { set.v[key] = i.value; changed(); };
       return i;
     };
-    result.append(el('div', { className: 'field' }, el('span', { className: 'sub', textContent: t.count_label }),
-      el('div', { className: 'counts' }, num('tries', '試した回数'), '回中', num('hits', '成功した回数'), '回')), error);
+    set.error = el('p', { className: 'error', hidden: true, textContent: `${set.where && set.where + 'の'}成功回数が試した回数より多くなっています。` });
+    return el('div', { className: 'counts' }, num('tries', '試した回数'), '回中', num('hits', '成功した回数'), '回');
+  });
+  if (rows.length) {
+    const label = el('span', { className: 'sub', textContent: t.count_label });
+    if (t.combo) {
+      result.append(el('div', { className: 'field' }, label, el('div', { className: 'sides' }, ...rows.map((row, i) =>
+        el('div', { className: 'side' }, el('span', { textContent: sets[i].name }), row, sets[i].error)))));
+    } else result.append(el('div', { className: 'field' }, label, rows[0]), sets[0].error);
   }
   const note = el('textarea', { rows: 2, value: s.note, placeholder: t.example ? `例：${t.example}` : '' });
   note.oninput = () => { s.note = note.value; changed(); };
   result.append(el('label', { className: 'field' }, el('span', { className: 'sub', textContent: 'ひとこと' }), note));
   card.append(result);
   tabs.find(x => x.kind === t.kind).panel.append(card);
-  return { t, s, card, error };
+  return { t, s, card, sets };
 });
 
 $('extra').value = state.extra || '';
 $('extra').oninput = () => { state.extra = $('extra').value; changed(); };
 
+const countText = v => !filled(v) ? '未記入'
+  : v.tries === '' ? `${v.hits}回（試した回数は未記入）`
+  : v.hits === '' ? `${v.tries}回試した（成功回数は未記入）` : `${v.tries}回中${v.hits}回`;
+
 // 未記入のことは報告文に書かない。空欄を「0回」や「失敗」と読ませないため。
-function lines({ t, s }) {
+// 左右の片側だけに入力したときは、もう片側が抜けていると分かるように「未記入」と書く。
+function lines({ t, s, sets }) {
   const steps = (t.kind === MATCH ? [] : t.steps || []).map((x, i) => s.steps[x] ? i + 1 : 0).filter(Boolean);
-  const counted = t.count_label && (s.tries !== '' || s.hits !== '');
-  if (!s.done && !steps.length && !counted && !s.note.trim()) return [];
+  const anySide = sets.some(x => x.side && filled(x.v));
+  const counted = sets.filter(x => filled(x.v) || (x.side && anySide));
+  if (!s.done && !steps.length && !counted.length && !s.note.trim()) return [];
   const out = [`■ ${t.kind}：${t.combo && !t.title.includes(t.combo) ? t.combo + ' ' : ''}${t.title}`];
   if (s.done) out.push('・終わった');
   else if (steps.length) out.push(`・途中まで（手順${steps.join('、')}）`);
-  if (counted) {
-    out.push(`・${t.count_label}：` + (s.tries === '' ? `${s.hits}回（試した回数は未記入）`
-      : s.hits === '' ? `${s.tries}回試した（成功回数は未記入）` : `${s.tries}回中${s.hits}回`));
-  }
+  for (const x of counted) out.push(`・${x.label}：${countText(x.v)}`);
   if (s.note.trim()) out.push(`・${s.note.trim()}`);
   return out;
 }
 
 function refresh() {
   let bad = null;
-  for (const { t, s, card, error } of cards) {
+  for (const { t, s, card, sets } of cards) {
     card.classList.toggle('done', s.done);
-    const over = !!t.count_label && s.tries !== '' && s.hits !== '' && Number(s.hits) > Number(s.tries);
-    error.hidden = !over;
-    if (over && !bad) bad = t;
+    for (const x of sets) {
+      x.error.hidden = !over(x.v);
+      if (over(x.v) && !bad) bad = `「${t.title}」の${x.where && x.where + 'の'}`;
+    }
   }
   for (const tab of tabs) {
     const own = cards.filter(c => c.t.kind === tab.kind);
@@ -247,7 +280,7 @@ function refresh() {
   }
   // 誤りのある入力欄は別のタブに隠れていることがあるので、報告側にも理由を出す。
   $('fix').hidden = !bad;
-  if (bad) $('fix').textContent = `「${bad.title}」の成功回数が試した回数より多いため、コピーできません。`;
+  if (bad) $('fix').textContent = `${bad}成功回数が試した回数より多いため、コピーできません。`;
   const body = cards.map(lines).filter(x => x.length).map(x => x.join('\n'));
   const extra = $('extra').value.trim();
   if (extra) body.push(`■ ほかに気づいたこと\n・${extra}`);
