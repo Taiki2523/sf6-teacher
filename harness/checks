@@ -14,5 +14,5 @@ shared: py -3 harness/requirements.py
 shared: py -3 harness/spec-lifecycle.py
 shared: $bad = Get-ChildItem harness, skills, .agents, .claude, .specify -Recurse -Filter *.ps1 | Where-Object { [IO.File]::ReadAllText($_.FullName) -match '[^\x00-\x7F]' }; if ($bad) { throw "ASCII 以外を含む .ps1: $($bad.FullName -join ', ')" }
 shared: node --check bin/install.js
-shared: node --test tests/install.test.js tests/content.test.js tests/vault.test.js tests/task-page.test.js
+shared: node --test tests/install.test.js tests/content.test.js tests/vault.test.js tests/task-page.test.js tests/frames.test.js
 shared: py -3 -X utf8 tests/test_public_audit.py
