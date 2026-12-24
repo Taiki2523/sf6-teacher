@@ -24,7 +24,7 @@ for (const force of [false, true]) {
     const args = [...(uninstall ? ['--uninstall'] : []), ...(force ? ['--force'] : [])];
     test('6状態を確認 ' + args.join(' '), t => {
       const home = temporaryHome(t);
-      const [empty, clean, edited, foreign, link, other] = destinations(home);
+      const [empty, clean, edited, , foreign, link, other] = destinations(home);
       assert.equal(install(home).code, 0);
       destinations(home).forEach(checkCopy);
       for (const dir of [empty, link, other]) fs.rmSync(dir, { recursive: true });
@@ -108,7 +108,7 @@ test('置き換えに失敗しても前の版が残る', t => {
   assert.match(result.output, /置き換え試験/);
   assert.equal(read(marker(dir)), before);
   checkCopy(dir);
-  assert.equal(fs.readdirSync(join(dir, '..')).length, 3);
+  assert.equal(fs.readdirSync(join(dir, '..')).length, destinations(home).length / 2);
 });
 
 test('配布物からのリンクは書き込む前に止める', t => {
