@@ -216,8 +216,10 @@ export function findDamage(life: Life[], player: 1 | 2, offset = 0): Damage[] {
       const next = readable[i + 1];
       const until = next?.frame ?? life.length;
       if (level === null || level < 1 || until - frame < LIFE_HOLD) return;
-      // 演出は数コマだけ体力のように見えることがあるので、続く0.5秒の半分以上で読めたときの、中央の値で比べる。
-      const back = readable.slice(i + 1, i + 1 + FPS / 2).filter(item => item.frame < until + FPS / 2).map(item => item.value).sort((a, b) => a - b);
+      // 範囲の終わりに見え始めたバーは、続くか分からないので決めない。
+      if (next && until > life.length - FPS / 4) return;
+      // 演出は数コマだけ体力のように見えることがあるので、続く2秒で0.25秒分以上読めたときの、中央の値で比べる。
+      const back = readable.slice(i + 1, i + 1 + FPS * 2).filter(item => item.frame < until + FPS * 2).map(item => item.value).sort((a, b) => a - b);
       if (back.length >= FPS / 4 && back[back.length >> 1]! <= level + 1.5) return;
       const other = life.slice(frame + 1, until).filter(value => value[1 - side] !== null).length;
       if (other >= LIFE_HOLD) lose(frame + 1, 0);
@@ -604,13 +606,15 @@ type Video = { seconds: number; width: number; height: number; fps: number };
 
 export function probe(video: string): Video {
   const result = spawnSync(findTool('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
-    'stream=width,height,avg_frame_rate:format=duration', '-of', 'json', video], { encoding: 'utf8' });
+    'stream=width,height,avg_frame_rate,duration:format=duration', '-of', 'json', video], { encoding: 'utf8' });
   let data: any;
   try { data = JSON.parse(result.stdout); } catch { /* 下で失敗にする */ }
   const stream = data?.streams?.[0];
   if (!stream) throw new VideoError('unsupported-video', '動画として読めません。');
   const [top, bottom] = String(stream.avg_frame_rate).split('/').map(Number);
-  const info = { seconds: Math.round(Number(data.format?.duration) * 10) / 10, width: stream.width,
+  // 音声が映像より長いことがあるので、映像の長さが分かれば短い方を使う。
+  const duration = Math.min(Number(data.format?.duration), Number(stream.duration) || Infinity);
+  const info = { seconds: Math.round(duration * 10) / 10, width: stream.width,
     height: stream.height, fps: Math.round(top! / (bottom || 1) * 10) / 10 };
   if (Math.abs(info.width / info.height - 16 / 9) > 0.01 || !(info.fps >= 59) || !(info.seconds > 0)) {
     throw new VideoError('unsupported-video',
@@ -640,7 +644,6 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
   const offset = Math.round(from * FPS);
   const life: Life[] = [];
   let last: Life = [null, null];
-  let hidden = 0;
   const buffer = Buffer.alloc(FRAME_BYTES);
   let filled = 0;
   let frames = 0;
@@ -654,9 +657,6 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
       timeline.add(offset + frames++, readMeter(buffer));
       const now = readLife(buffer.subarray(METER_BYTES), last);
       last = [now[0] ?? last[0], now[1] ?? last[1]];
-      // 両方が長く消えたら、試合の外の画面。明るい背景を残りわずかの体力と読まないよう、覚えた残りを捨てる。
-      hidden = now[0] === null && now[1] === null ? hidden + 1 : 0;
-      if (hidden >= FPS * 3) last = [null, null];
       life.push(now);
       filled = 0;
     }

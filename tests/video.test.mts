@@ -327,6 +327,13 @@ test('倒れた後の数コマの読み違いで勝敗を落とさず、開始�
   add(5, null, 4); // 勝利画面の背景
   add(300, null, null);
   assert.deepEqual(findRounds(findDamage(life, 1)).map(({ winner }) => winner), ['opponent', 'self']);
+  // 残りわずかのバーが、隠れた後にとびとびにしか読めなくても、倒されたとしない。
+  const thin: Life[] = Array.from({ length: 1200 }, (_, i) =>
+    i < 200 ? [100, 100] : i < 400 ? [1.5, 60] : i < 520 ? [null, 60] : [i < 1000 && i % 4 ? null : 1.5, i < 1000 ? 60 : null]);
+  assert.deepEqual(findRounds(findDamage(thin, 1)).map(({ winner }) => winner), ['self']);
+  // 範囲の終わりの直前に見え始めたバーでは、決めない。
+  const edge: Life[] = Array.from({ length: 530 }, (_, i) => [i >= 400 && i < 520 ? null : 40, 60]);
+  assert.deepEqual(findRounds(findDamage(edge, 1)), []);
 });
 
 test('一覧を1件1行で書き、JSON として読める', () => {

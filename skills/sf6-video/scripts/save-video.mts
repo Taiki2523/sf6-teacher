@@ -94,10 +94,13 @@ function checkIgnored(vault: string, name: string): void {
 }
 
 /** 指定した時刻の前後を、Obsidian で頭から再生できる短い動画にする。同じ時刻のものがあれば作り直さない。 */
-function makeClips(vault: string, video: string, name: string, times: number[]): { time: number; file: string }[] {
+function makeClips(vault: string, video: string, name: string, times: number[], files: Saved[]): { time: number; file: string }[] {
+  const { name: stem, ext } = path.posix.parse(name);
+  // 前の版は、拡張子だけが違う別の試合に同じ名前を付けた。短い動画の名前には拡張子も入れて分ける。
+  const shared = files.some(file => file.name !== name && path.posix.parse(file.name).name === stem);
+  const match = stem + (shared ? '_' + ext.slice(1) : '');
   return times.map(time => {
     const at = Math.floor(time);
-    const match = path.posix.parse(name).name;
     const clip = `${match}/${match}_${Math.floor(at / 60)}m${String(at % 60).padStart(2, '0')}s.mp4`;
     // 前の版が直下に作ったものがあれば、増やさずに使う。
     const old = path.posix.basename(clip);
@@ -191,7 +194,7 @@ function save(args: string[], limit: number): object {
       throw error;
     }
   }
-  const clips = makeClips(vault, video, name, times);
+  const clips = makeClips(vault, video, name, times, before);
   const files = listFiles(vault);
   const totalBytes = files.reduce((total, file) => total + file.stat.size, 0);
   const overLimit = totalBytes > limit;
