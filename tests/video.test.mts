@@ -182,6 +182,24 @@ test('確定反撃の遅れ、成功、出さなかった場面を分ける', ()
   assert.equal(scene('Y20 .2 G6 R1 B9', 'R5 B21 ?4 R3 B5').advantage, 6);
 });
 
+test('相手の硬直の終わりでメーターが止まっても、次の書き直しが見えれば有利フレームを数える', () => {
+  const advantage = (after: (timeline: Timeline) => void) => {
+    const timeline = play('.10 Y20 .11', 'G6 R4 B31');
+    after(timeline);
+    const [punish] = findScenes(timeline.sections(), 1).filter(s => s.kind === 'punish');
+    return [punish?.result, punish?.advantage];
+  };
+  const next = new Meter();
+  const blank = readMeter(next.pixels());
+  next.write('.', 'G');
+  const restarted = readMeter(next.pixels());
+  assert.deepEqual(advantage(timeline => timeline.add(60, restarted)), ['none', 11]);
+  // 途中で隠れるか、消えただけなら、硬直が続いたかもしれない。
+  assert.deepEqual(advantage(() => {}), ['unknown', null]);
+  assert.deepEqual(advantage(timeline => { timeline.add(60, null); timeline.add(61, restarted); }), ['unknown', null]);
+  assert.deepEqual(advantage(timeline => { timeline.add(60, blank); timeline.add(61, restarted); }), ['unknown', null]);
+});
+
 test('読めなかった短い区間も、まとめて伝える', () => {
   assert.deepEqual(gaps([[60, 60], [80, 82], [300, 420]]), [[1, 1.4], [5, 7.1]]);
   assert.deepEqual(gaps([]), []);

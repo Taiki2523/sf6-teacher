@@ -144,6 +144,7 @@ export class Timeline {
       if (isEmpty(now, i) && !isEmpty(before, i)) cleared++;
     }
     if (cleared >= 5) {
+      this.#close(now);
       this.#begin(now, frame);
       return;
     }
@@ -201,6 +202,16 @@ export class Timeline {
     if (!last || this.cells.length === this.#sectionStart || frame - this.#written < REST) return;
     // 必殺技などの演出でも長く止まる。そのときは、どちらかが攻撃か行動不能の途中になる。
     if (![last.p1, last.p2].every(state => state === 'air' || state === 'free')) return;
+    this.cells.push({ frame: this.#written + 1, p1: 'free', p2: 'free', start: false });
+    this.#sectionStart = this.cells.length;
+  }
+
+  /** 両者が動けるようになるとメーターは止まり、次の行動で左端から書き直される。書き直しが見えたら、前の区切りの最後の状態は終わっている。 */
+  #close(now: Reading): void {
+    if (this.cells.length === this.#sectionStart) return;
+    // 暗転などで一時的に消えて見えたものは除く。
+    const written = now[0].flatMap((_, i) => isEmpty(now, i) ? [] : [i]);
+    if (!written.length || written.at(-1)! > 3) return;
     this.cells.push({ frame: this.#written + 1, p1: 'free', p2: 'free', start: false });
     this.#sectionStart = this.cells.length;
   }
