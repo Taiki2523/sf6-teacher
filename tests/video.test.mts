@@ -132,8 +132,8 @@ test('両者が動けるまま2周目に入っても、前の周の記録を変�
 });
 
 test('前の周が暗くなった変化を、新しく書かれたマスと数えない', () => {
-  const timeline = play('C5 .80', '.73 ?8 R4');
-  assert.equal(timeline.cells.length, 85);
+  const timeline = play('C5 .84', '.77 ?8 R4');
+  assert.equal(timeline.cells.length, 89);
   assert.match(states(timeline, 'p2'), /\?{8}RRRR$/);
 });
 
