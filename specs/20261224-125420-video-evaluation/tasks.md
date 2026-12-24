@@ -60,6 +60,7 @@
 
 - [x] T021 `skills/sf6-coach/references/動画の評価.md` の記録の形に、動画を残した場合の時刻付きリンクを加える。実機で再生を確認できたため per US3/AC1、Assumptions「時刻を押してその場面から再生する機能」 (partial)
 - [x] T022 `skills/sf6-coach/agents/openai.yaml` の説明に動画の評価を加える per T011、FR-009 (partial)
+- [x] T023 `skills/sf6-coach/scripts/analyze-video.mts` の `wakeup` に `selfStun` を加え、`動画の評価.md` で全候補を結果に出す。Claude と Codex の計3回の評価で、起き上がりに反撃された同じ1場面が抜けたため per FR-008、SC-001 (partial)
 
 ## Dependencies
 

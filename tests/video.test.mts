@@ -150,6 +150,11 @@ test('対空と起き上がりの候補を出す', () => {
   const [okizeme] = of('.50 G6 R3 B20', 'Y60 G6 R3 B10').filter(s => s.kind === 'wakeup');
   assert.deepEqual([okizeme?.result, okizeme?.attackStart, okizeme?.attackEnd, okizeme?.wait, okizeme?.startup],
     ['opponent', -4, -1, 0, 7]);
+  // 起き上がりに出した攻撃が空振りし、その硬直に反撃された場面。
+  const wakeup = (p1: string, p2: string) => of(p1, p2).filter(s => s.kind === 'wakeup')
+    .map(s => [s.result, s.wait, s.startup, s.selfStun]);
+  assert.deepEqual(wakeup('Y50 .4 G6 R3 B12 Y20 .2', '.60 G12 R3 B22'), [['self', 4, 7, true]]);
+  assert.deepEqual(wakeup('Y50 .4 G6 R3 B18 .16', '.97'), [['self', 4, 7, false]]);
 });
 
 test('ffmpeg を PATH と WinGet のリンクから探し、作業フォルダからは探さない', t => {

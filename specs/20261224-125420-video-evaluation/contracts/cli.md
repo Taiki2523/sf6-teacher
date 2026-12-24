@@ -33,7 +33,7 @@ node <スキル>/scripts/analyze-video.mts --video <動画> --shots <秒,秒,...
 | `antiair` | `hit` `no-hit` `none` | 相手の空中の間に出した攻撃の後に相手が行動不能になった、ならなかった、攻撃を出さなかった |
 | `wakeup` | `self` `opponent` | 起き上がったのが本人か相手か |
 
-`antiair` は `selfStun`（本人がその後に行動不能になったか）も返す。`wakeup` は、起き上がりを0とした攻める側の持続の始まりと終わりを `attackStart` と `attackEnd`、起き上がった側が最初に出した攻撃までのフレーム数を `wait` で返す。
+`antiair` は `selfStun`（本人がその後に行動不能になったか）も返す。`wakeup` は、起き上がりを0とした攻める側の持続の始まりと終わりを `attackStart` と `attackEnd`、起き上がった側が最初に出した攻撃までのフレーム数を `wait`、本人がその攻防で行動不能になったかを `selfStun` で返す。
 
 動画は読み取り専用で開く。次の場合は `error` に理由を入れて失敗する: `ffmpeg-not-found`、`video-not-found`、`meter-not-found`、`unsupported-video`、`player-required`、`invalid-argument`。
 

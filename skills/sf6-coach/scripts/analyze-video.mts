@@ -298,9 +298,13 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
         const attack = attackers.find(a => a.end > run.to - 10 && a.active <= run.to + 20);
         const riser = risers.find(a => a.from >= run.to && a.from <= run.to + 20);
         if (!attack && !riser) continue;
+        // 攻撃の硬直に反撃された場面も含めるため、起き上がった側の硬直が終わるまでを見る。
+        const recovery = riser && (down === own ? own : other).find(r => r.from === riser.end && r.state === 'recovery');
+        const last = Math.max(attack?.end ?? 0, recovery?.to ?? riser?.end ?? 0) + 3;
         found.push({ time: time(run.to), kind: 'wakeup', result,
           attackStart: attack ? attack.active - run.to : null, attackEnd: attack ? attack.end - run.to : null,
-          wait: riser ? riser.from - run.to : null, startup: riser?.startup ?? null, unknown: [] });
+          wait: riser ? riser.from - run.to : null, startup: riser?.startup ?? null,
+          selfStun: stunned(own, run.to, last), unknown: [] });
       }
     }
   }
