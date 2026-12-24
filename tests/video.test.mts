@@ -1,0 +1,243 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { Timeline, classify, findScenes, findTool, readMeter, type State } from '../skills/sf6-coach/scripts/analyze-video.mts';
+import { run as saveVideo } from '../skills/sf6-coach/scripts/save-video.mts';
+
+const { project, temporaryHome } = createRequire(import.meta.url)('./helpers.js') as
+  { project: string; temporaryHome: (t: TestContext) => string };
+const analyze = path.join(project, 'skills/sf6-coach/scripts/analyze-video.mts');
+
+const WIDTH = 1220;
+const HEIGHT = 140;
+type Color = [number, number, number];
+const COLORS: Record<string, Color> = {
+  G: [0, 184, 151], R: [195, 42, 95], B: [0, 111, 189], Y: [252, 247, 46], C: [60, 245, 250],
+  P: [120, 40, 150], '.': [10, 10, 10], '?': [240, 240, 240],
+};
+const NAMES: Record<string, State> = {
+  G: 'startup', R: 'active', B: 'recovery', Y: 'stun', C: 'air', P: 'other', '.': 'free', '?': 'unknown',
+};
+
+/** 'Y3 .2' を 'YYY..' にする。 */
+const expand = (text: string) => text.split(' ').map(part => part[0]!.repeat(Number(part.slice(1)))).join('');
+
+/** 人工のメーター。1コマに1マスずつ書き、2周目は前の周を暗くする。 */
+class Meter {
+  rows: Color[][] = [0, 1].map(() => Array.from({ length: 80 }, () => COLORS['.']!));
+  column = -1;
+  write(p1: string, p2: string): void {
+    this.column = (this.column + 1) % 80;
+    if (this.column === 0) {
+      this.rows = this.rows.map(row => row.map(color => color.map(v => Math.round(v * 0.7)) as Color));
+    }
+    [p1, p2].forEach((state, i) => {
+      this.rows[i]![this.column] = COLORS[state]!;
+      this.rows[i]![(this.column + 1) % 80] = COLORS['.']!;
+    });
+  }
+  pixels(): Uint8Array {
+    const pixels = new Uint8Array(WIDTH * HEIGHT * 3).fill(130);
+    const paint = (x: number, y: number, w: number, h: number, color: Color) => {
+      for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) pixels.set(color, (j * WIDTH + i) * 3);
+    };
+    paint(6, 35, 1206, 32, [0, 0, 0]);
+    paint(6, 75, 1206, 32, [0, 0, 0]);
+    this.rows.forEach((row, r) => row.forEach((color, i) => paint(10 + i * 15, r ? 79 : 39, 13, 24, color)));
+    return pixels;
+  }
+}
+
+function play(p1: string, p2: string, each?: (meter: Meter, i: number, show: () => void) => void): Timeline {
+  const [a, b] = [expand(p1), expand(p2)];
+  assert.equal(a.length, b.length);
+  const meter = new Meter();
+  const timeline = new Timeline();
+  let frame = 0;
+  const show = () => timeline.add(frame++, readMeter(meter.pixels()));
+  show();
+  for (let i = 0; i < a.length; i++) {
+    meter.write(a[i]!, b[i]!);
+    show();
+    each?.(meter, i, show);
+  }
+  return timeline;
+}
+
+function states(timeline: Timeline, player: 'p1' | 'p2'): string {
+  const letters = Object.fromEntries(Object.entries(NAMES).map(([letter, state]) => [state, letter]));
+  return timeline.sections().map(cells => cells.map(cell => letters[cell[player]]).join('')).join('|');
+}
+
+test('メーターの色を状態に分ける', () => {
+  for (const [letter, color] of Object.entries(COLORS)) assert.equal(classify(...color), NAMES[letter], letter);
+  // 圧縮で水色寄りになった緑は、明るさで空中と区別する。
+  assert.equal(classify(0, 180, 178), 'startup');
+});
+
+test('折り返しても、止まったコマがあっても、書かれた順に復元する', () => {
+  const p1 = 'Y30 .10 G6 R3 B20 Y40 .5';
+  const p2 = 'G6 R3 B34 Y20 .4 G5 R2 B35 .5';
+  const timeline = play(p1, p2, (_meter, i, show) => { if (i % 25 === 3) { show(); show(); } });
+  assert.equal(states(timeline, 'p1'), expand(p1));
+  assert.equal(states(timeline, 'p2'), expand(p2));
+});
+
+test('後から重なる数字と、圧縮による短い読み違いを直す', () => {
+  const timeline = play('Y20 .4 G6 R3 B10', 'C28 R3 B12', (meter, i) => {
+    if (i === 20) meter.rows[0]![18] = meter.rows[0]![19] = COLORS['?']!;
+    if (i === 30) meter.rows[0]![29] = COLORS['C']!;
+  });
+  assert.equal(states(timeline, 'p1'), expand('Y20 .4 G6 R3 B10'));
+  assert.equal(states(timeline, 'p2'), expand('C28 R3 B12'));
+});
+
+test('メーターが最初に戻るか隠れたら、区切りをまたいで数えない', () => {
+  const timeline = play('Y20 .5 G6 R3', 'B25 .9');
+  timeline.add(100, null);
+  timeline.add(101, null);
+  const meter = new Meter();
+  timeline.add(102, readMeter(meter.pixels()));
+  for (let i = 0; i < 12; i++) {
+    meter.write(i < 6 ? 'G' : 'R', '.');
+    timeline.add(103 + i, readMeter(meter.pixels()));
+  }
+  assert.equal(states(timeline, 'p1'), expand('Y20 .5 G6 R3') + '|' + expand('G6 R6'));
+  assert.deepEqual(timeline.unreadable, [[100, 101]]);
+});
+
+test('メーターがない画面は読まない', () => {
+  assert.equal(readMeter(new Uint8Array(WIDTH * HEIGHT * 3).fill(130)), null);
+});
+
+test('確定反撃の遅れ、成功、出さなかった場面を分ける', () => {
+  const scene = (p1: string, p2: string, player: 1 | 2 = 1) => {
+    const scenes = findScenes(play(p1, p2).sections(), player).filter(s => s.kind === 'punish');
+    assert.equal(scenes.length, 1);
+    return scenes[0]!;
+  };
+  const pick = ({ result, advantage, wait, startup, late }: ReturnType<typeof scene>) =>
+    ({ result, advantage, wait, startup, late });
+  assert.deepEqual(pick(scene('Y20 .10 G6 R1 B9', 'R8 B25 .3 Y10')),
+    { result: 'late', advantage: 13, wait: 10, startup: 7, late: 4 });
+  assert.deepEqual(pick(scene('R8 B25 .3 Y10', 'Y20 .10 G6 R1 B9', 2)),
+    { result: 'late', advantage: 13, wait: 10, startup: 7, late: 4 });
+  // 13F有利に発生7Fなら、6F待っても間に合う。
+  assert.deepEqual(pick(scene('Y20 .6 G6 R1 B13', 'R8 B25 Y13')),
+    { result: 'in-time', advantage: 13, wait: 6, startup: 7, late: null });
+  assert.deepEqual(pick(scene('Y20 .36 G4', 'R8 B25 .27')),
+    { result: 'none', advantage: 13, wait: null, startup: null, late: null });
+  // 相手の硬直の途中で読めなくなったら、有利フレームを推測しない。
+  const cut = scene('Y20 .10', 'R8 B22');
+  assert.equal(cut.result, 'unknown');
+  assert.equal(cut.advantage, null);
+  assert.deepEqual(cut.unknown, ['advantage']);
+});
+
+test('対空と起き上がりの候補を出す', () => {
+  const of = (p1: string, p2: string) => findScenes(play(p1, p2).sections(), 1);
+  assert.deepEqual(of('.25 G4 R3 B20', 'C28 G3 Y21').map(s => [s.kind, s.result, s.startup, s.selfStun]),
+    [['antiair', 'hit', 5, false]]);
+  assert.deepEqual(of('.20 G6 R3 B9 Y20', 'C28 G7 R3 B20').map(s => [s.kind, s.result, s.selfStun]),
+    [['antiair', 'no-hit', true]]);
+  assert.deepEqual(of('.36 Y20 .2', 'C28 G7 R3 B20').map(s => [s.kind, s.result, s.selfStun]),
+    [['antiair', 'none', true]]);
+  // 本人が行動不能の間のジャンプは、対空の候補にしない。
+  assert.deepEqual(of('Y58 .1', 'C28 G7 R3 B20 .1').filter(s => s.kind === 'antiair'), []);
+  const [okizeme] = of('.50 G6 R3 B20', 'Y60 G6 R3 B10').filter(s => s.kind === 'wakeup');
+  assert.deepEqual([okizeme?.result, okizeme?.attackStart, okizeme?.attackEnd, okizeme?.wait, okizeme?.startup],
+    ['opponent', -4, -1, 0, 7]);
+});
+
+test('ffmpeg を PATH と WinGet のリンクから探し、作業フォルダからは探さない', t => {
+  const home = temporaryHome(t);
+  const file = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const links = path.join(home, 'Microsoft/WinGet/Links');
+  fs.mkdirSync(links, { recursive: true });
+  assert.throws(() => findTool('ffmpeg', { PATH: '.', LOCALAPPDATA: home }), { code: 'ffmpeg-not-found' });
+  fs.writeFileSync(path.join(links, file), '');
+  assert.equal(findTool('ffmpeg', { PATH: '', LOCALAPPDATA: home }), path.join(links, file));
+});
+
+test('解析の失敗を理由つきの JSON で返す', t => {
+  const home = temporaryHome(t);
+  const video = path.join(home, '対戦 録画.mp4');
+  fs.writeFileSync(video, 'x');
+  // 空の PATH にして、ffmpeg の有無で結果が変わらないようにする。
+  const env = { SystemRoot: process.env['SystemRoot'], LOCALAPPDATA: home, PATH: home };
+  for (const [args, error] of [
+    [['--video', path.join(home, 'なし.mp4'), '--player', '1'], 'video-not-found'],
+    [['--video', video], 'player-required'],
+    [['--video', video, '--unknown'], 'invalid-argument'],
+    [['--video', video, '--player', '1'], 'ffmpeg-not-found'],
+  ] as const) {
+    const result = spawnSync(process.execPath, [analyze, ...args], { encoding: 'utf8', env });
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(JSON.parse(result.stdout).error, error);
+  }
+});
+
+function vaultWith(t: TestContext, ignore: string) {
+  const home = temporaryHome(t);
+  const vault = path.join(home, 'リュウ 育成');
+  fs.mkdirSync(vault);
+  execFileSync('git', ['init', '-q', vault]);
+  fs.writeFileSync(path.join(vault, 'キャラ設定.md'), '');
+  fs.writeFileSync(path.join(vault, '.gitignore'), ignore);
+  const video = path.join(home, '録画 1.MP4');
+  fs.writeFileSync(video, 'match-1');
+  const save = (file = video, limit?: number) => {
+    const { code, output } = saveVideo(['--vault', vault, '--video', file, '--date', '2026-01-02',
+      '--opponent', 'ケン'], limit);
+    return { code, ...output } as Record<string, any>;
+  };
+  return { home, vault, video, save };
+}
+
+test('動画をコピーし、同じ動画は増やさず、別の動画は上書きしない', t => {
+  const { home, vault, video, save } = vaultWith(t, '/動画/\n');
+  const first = save();
+  assert.deepEqual([first['code'], first['saved'], first['reused']], [0, '動画/2026-01-02_ケン.mp4', false]);
+  assert.equal(fs.readFileSync(path.join(vault, first['saved']), 'utf8'), 'match-1');
+  assert.equal(fs.readFileSync(video, 'utf8'), 'match-1');
+  assert.equal(save()['reused'], true);
+  const another = path.join(home, '録画 2.mp4');
+  fs.writeFileSync(another, 'match-2');
+  assert.equal(save(another)['saved'], '動画/2026-01-02_ケン_2.mp4');
+  assert.equal(fs.readFileSync(path.join(vault, first['saved']), 'utf8'), 'match-1');
+  assert.equal(fs.readdirSync(path.join(vault, '動画')).length, 2);
+  assert.doesNotMatch(execFileSync('git', ['-c', 'core.quotepath=false', '-C', vault, 'status', '--short',
+    '--untracked-files=all'], { encoding: 'utf8' }), /動画/);
+});
+
+test('Git の対象なら何もコピーせず、設定も変えない', t => {
+  const { vault, save } = vaultWith(t, '/.trash/\n');
+  assert.deepEqual([save()['code'], save()['error']], [1, 'not-ignored']);
+  assert.equal(fs.existsSync(path.join(vault, '動画')), false);
+  assert.equal(fs.readFileSync(path.join(vault, '.gitignore'), 'utf8'), '/.trash/\n');
+});
+
+test('上限を超えたら古い順に示し、何も消さない', t => {
+  const { vault, save } = vaultWith(t, '/動画/\n');
+  fs.mkdirSync(path.join(vault, '動画'));
+  for (const name of ['2025-12-01_ジュリ.mp4', '2025-11-01_ルーク.mp4']) {
+    fs.writeFileSync(path.join(vault, '動画', name), name);
+  }
+  assert.equal(save()['overLimit'], false);
+  const result = save(undefined, 10);
+  assert.equal(result['overLimit'], true);
+  assert.deepEqual(result['oldest'].map((file: { name: string }) => file.name),
+    ['2025-11-01_ルーク.mp4', '2025-12-01_ジュリ.mp4']);
+  assert.equal(fs.readdirSync(path.join(vault, '動画')).length, 3);
+});
+
+test('保管庫、日付、対戦キャラの指定を確かめる', t => {
+  const { home, vault, video } = vaultWith(t, '/動画/\n');
+  const error = (...args: string[]) => (saveVideo(args).output as { error: string }).error;
+  assert.equal(error('--vault', home, '--video', video, '--date', '2026-01-02', '--opponent', 'ケン'), 'not-a-vault');
+  assert.equal(error('--vault', vault, '--video', video, '--date', '../x', '--opponent', 'ケン'), 'invalid-argument');
+  assert.equal(error('--vault', vault, '--video', video, '--date', '2026-01-02', '--opponent', '/?'), 'invalid-argument');
+});

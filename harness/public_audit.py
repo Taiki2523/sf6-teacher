@@ -14,7 +14,7 @@ LOCALHOST_EMAIL = re.compile(r"[\w.+%-]@localhost(?![\w-])", re.I)
 USER_DIR = re.compile(r"""[a-z]:[\\/]+users[\\/]+[^\\/\s<>「」"'`]""", re.I)
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 ROOT = Path(__file__).resolve().parents[1]
-RECORD_FOLDERS = {"練習記録", "週次レビュー", "成長管理", "キャラ対策", "ロードマップ", "コンボ", "アーカイブ"}
+RECORD_FOLDERS = {"練習記録", "週次レビュー", "成長管理", "キャラ対策", "ロードマップ", "コンボ", "アーカイブ", "動画"}
 RECORD_FILES = {"育成プロフィール.md", "キャラ設定.md", "今日のタスク.html"}
 
 

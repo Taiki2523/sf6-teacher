@@ -1,6 +1,6 @@
 # 開発者向けの手順
 
-リポジトリのルートで Windows PowerShell を開く。Node.js 18 以降を使う。
+リポジトリのルートで Windows PowerShell を開く。Node.js 22.18 以降を使う。初回と依存を更新したときは `npm.cmd ci --ignore-scripts` を実行する。型の検査だけに使い、配布物には含まれない。
 
 ## 手元の版を入れる
 
@@ -12,6 +12,8 @@
 - ひな形の `.gitignore` は `_gitignore` という名前で置く。npmが `.gitignore` を配布物から除くため。
 - `skills/sf6-setup/assets/vault/` は新しい保管庫のひな形。直しても、作成済みの保管庫には反映されない。
 - スキルとひな形に、特定のキャラの技名やルール、本人の記録を入れない。キャラで変わる内容は、各保管庫の `キャラ設定.md` に書く。
+- スキルのスクリプトは TypeScript（`.mts`）で書ける。Node.js が変換なしで実行するので、`enum` など変換が必要な構文は使わない。`bin/install.js` は JavaScript のままにする。`npx` は `node_modules` の中で実行し、Node.js はそこの TypeScript を実行しないため。
+- 対戦の録画をリポジトリに入れない。動画のテストは人工のメーターで行う。
 - `.ps1` はASCII文字だけで書く。Windows PowerShell 5.1が、BOMのないUTF-8を読み違えるため。
 
 Windowsと、Git 2.28以降を前提にしている。

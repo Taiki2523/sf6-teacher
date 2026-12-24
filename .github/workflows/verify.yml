@@ -25,9 +25,12 @@ jobs:
         run: |
           $PSVersionTable.PSVersion.ToString()
           git --version
-          node -e "console.log('Node.js ' + process.version); process.exit(parseInt(process.versions.node) >= 18 ? 0 : 1)"
-          if ($LASTEXITCODE -ne 0) { throw 'Node.js 18 or later is required' }
+          node -e "console.log('Node.js ' + process.version); const [a, b] = process.versions.node.split('.').map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Node.js 22.18 or later is required' }
           py -3 -c "import sys; print('Python ' + sys.version); sys.exit(sys.version_info < (3, 9))"
           if ($LASTEXITCODE -ne 0) { throw 'Python 3.9 or later is required' }
+      # 型の検査だけに使う。
+      - name: Install dev dependencies
+        run: npm.cmd ci --ignore-scripts
       - name: Run harness/verify.ps1
         run: powershell -NoProfile -ExecutionPolicy Bypass -File harness/verify.ps1 -Mode ci
