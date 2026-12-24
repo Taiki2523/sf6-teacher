@@ -118,6 +118,30 @@ test('両者が動けるまま75コマ以上たった後の、最初の行動を
   }
 });
 
+test('両者が動けるまま2周目に入っても、前の周の記録を変えない', () => {
+  // 空中の水色は、前の周が暗くなると発生の色に見える。最初の空きの有無で、暗くなる前に消えるマスが変わる。
+  for (const lead of ['', '.5 ']) {
+    for (const free of [30, 71]) {
+      const timeline = play(`${lead}Y20 .33 .${free} G4 R3 B8`, `${lead}C20 R3 B30 .${free} .15`);
+      assert.match(states(timeline, 'p1'), /Y{20}\.+GGGGRRRB{8}/, `${lead}${free}`);
+      assert.match(states(timeline, 'p2'), /C{20}RRRB{30}\.+/, `${lead}${free}`);
+      const [punish] = findScenes(timeline.sections(), 1).filter(s => s.kind === 'punish');
+      assert.deepEqual([punish?.result, punish?.advantage], ['none', 33], `${lead}${free}`);
+    }
+  }
+});
+
+test('前の周が暗くなった変化を、新しく書かれたマスと数えない', () => {
+  const timeline = play('C5 .80', '.73 ?8 R4');
+  assert.equal(timeline.cells.length, 85);
+  assert.match(states(timeline, 'p2'), /\?{8}RRRR$/);
+});
+
+test('誰も動かなかった飛びの時刻は、着地の時とする', () => {
+  const [scene] = findScenes(play('.60 G4 R3 B8', 'C30 .30 .15').sections(), 1);
+  assert.deepEqual([scene?.kind, scene?.result, scene?.time], ['antiair', 'none', 0.52]);
+});
+
 test('メーターがない画面は読まない', () => {
   // 暗転や暗い背景は、枠だけでなくマスの区切りがないことで見分ける。
   const dark = new Uint8Array(WIDTH * HEIGHT * 3).fill(12);
