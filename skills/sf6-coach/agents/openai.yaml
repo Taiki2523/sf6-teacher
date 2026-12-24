@@ -1,4 +1,4 @@
 interface:
   display_name: "SF6育成コーチ"
-  short_description: "担当キャラの練習提案、結果記録、成長の振り返りと次回課題の決定"
+  short_description: "担当キャラの練習提案、結果記録、対戦動画の評価、成長の振り返りと次回課題の決定"
   default_prompt: "$sf6-coach で前回の記録から今日の練習を10分で組んでください。"

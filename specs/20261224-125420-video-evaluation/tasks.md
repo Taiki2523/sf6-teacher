@@ -56,6 +56,11 @@
 - [x] T019 Windows の CI で検証する
 - [ ] T020 [quickstart.md](quickstart.md) を実機で行い、結果を PR に記録する
 
+## Phase 7: Convergence
+
+- [x] T021 `skills/sf6-coach/references/動画の評価.md` の記録の形に、動画を残した場合の時刻付きリンクを加える。実機で再生を確認できたため per US3/AC1、Assumptions「時刻を押してその場面から再生する機能」 (partial)
+- [x] T022 `skills/sf6-coach/agents/openai.yaml` の説明に動画の評価を加える per T011、FR-009 (partial)
+
 ## Dependencies
 
 T001〜T003 → T004〜T006 → US1 → US2 → US3 → Phase 6。US3 のスクリプト（T014、T015）は T002 の後なら単独で進められる。
