@@ -45,14 +45,21 @@ function looseFiles(files: Saved[]): { name: string; match: string }[] {
 function tidy(vault: string): object {
   const moved: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
-  for (const { name, match } of looseFiles(listFiles(vault))) {
+  const loose = looseFiles(listFiles(vault));
+  if (loose.length) checkIgnored(vault, '');
+  for (const { name, match } of loose) {
     const target = path.join(vault, FOLDER, match, name);
-    checkIgnored(vault, `${match}/${name}`);
     if (fs.existsSync(target)) {
       skipped.push({ name, reason: '移す先に同じ名前があります。' });
       continue;
     }
+    const stem = path.parse(name).name;
+    if (stem === match && listFiles(vault).some(file => file.name.startsWith(`${match}/`) && path.posix.parse(file.name).name === match)) {
+      skipped.push({ name, reason: '移す先に、拡張子だけが違う別の動画があります。' });
+      continue;
+    }
     try {
+      checkIgnored(vault, `${match}/${name}`);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.renameSync(path.join(vault, FOLDER, name), target);
       moved.push(`${match}/${name}`);
@@ -100,13 +107,16 @@ function makeClips(vault: string, video: string, name: string, times: number[]):
       checkIgnored(vault, clip);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const from = Math.max(0, time - CLIP.before);
-      const result = spawnSync(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-n', '-ss', String(from), '-i', video,
+      // 途中で止まったファイルを完成したものと間違えないよう、別の名前で作ってから改める。
+      const part = `${target}.part`;
+      const result = spawnSync(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-y', '-ss', String(from), '-i', video,
         '-t', String(time + CLIP.after - from), '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'veryfast',
-        '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', target], { encoding: 'utf8' });
-      if (result.status !== 0 || !fs.statSync(target, { throwIfNoEntry: false })?.size) {
-        fs.rmSync(target, { force: true });
+        '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', '-f', 'mp4', part], { encoding: 'utf8' });
+      if (result.status !== 0 || !fs.statSync(part, { throwIfNoEntry: false })?.size) {
+        fs.rmSync(part, { force: true });
         throw new VideoError('clip-failed', `${time}秒の短い動画を作れません。` + (result.stderr ?? '').trim());
       }
+      fs.renameSync(part, target);
     }
     return { time, file: `${FOLDER}/${clip}` };
   });
@@ -158,20 +168,26 @@ function save(args: string[], limit: number): object {
   if (!name) {
     const { bavail, bsize } = fs.statfsSync(vault);
     if (bavail * bsize < source.size) throw new VideoError('no-space', '空き容量が足りないため、コピーしていません。');
-    const used = new Set(before.map(file => path.posix.basename(file.name).toLowerCase()));
+    // 拡張子だけが違う動画や、残っている短い動画とも、フォルダと名前を分ける。別の試合の場面を取り違えないため。
+    const used = new Set(before.flatMap(file => {
+      const { dir, name: stem } = path.posix.parse(file.name);
+      return [dir, stem.replace(/_\d+m\d\ds$/, '')].map(text => text.toLowerCase());
+    }));
     for (let i = 1; !name; i++) {
       const match = `${date}_${opponent}${i === 1 ? '' : '_' + i}`;
-      if (!used.has((match + extension).toLowerCase())) name = `${match}/${match}${extension}`;
+      if (!used.has(match.toLowerCase())) name = `${match}/${match}${extension}`;
     }
     checkIgnored(vault, name);
     fs.mkdirSync(path.join(folder, path.posix.dirname(name)), { recursive: true });
     const target = path.join(folder, name);
+    const part = `${target}.part`;
     try {
-      fs.copyFileSync(video, target, fs.constants.COPYFILE_EXCL);
-      if (fs.statSync(target).size !== source.size) throw new Error('コピーした動画の大きさが違います。');
+      fs.copyFileSync(video, part);
+      if (fs.statSync(part).size !== source.size) throw new Error('コピーした動画の大きさが違います。');
+      if (fs.existsSync(target)) throw new Error('同じ名前の動画が先に作られました。もう一度実行してください。');
+      fs.renameSync(part, target);
     } catch (error) {
-      // 自分が作りかけたファイルだけを消す。同じ名前が先にあった場合は触らない。
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') fs.rmSync(target, { force: true });
+      fs.rmSync(part, { force: true });
       throw error;
     }
   }

@@ -313,6 +313,22 @@ test('倒した後の演出で背景を体力と読み違えても、減りと�
   assert.deepEqual(findRounds(damage).map(({ winner }) => winner), ['self', 'opponent']);
 });
 
+test('倒れた後の数コマの読み違いで勝敗を落とさず、開始直後の大きな減りで次のラウンドを落とさない', () => {
+  const life: Life[] = [];
+  const add = (count: number, p1: number | null, p2: number | null) => { for (let i = 0; i < count; i++) life.push([p1, p2]); };
+  add(200, 100, 100);
+  add(200, 3, 60);
+  add(120, null, 60);
+  add(100, null, null);
+  add(60, 100, 100); // 次のラウンド。1秒で大きく減る
+  add(200, 100, 60);
+  add(200, 100, 3);
+  add(150, 100, null);
+  add(5, null, 4); // 勝利画面の背景
+  add(300, null, null);
+  assert.deepEqual(findRounds(findDamage(life, 1)).map(({ winner }) => winner), ['opponent', 'self']);
+});
+
 test('一覧を1件1行で書き、JSON として読める', () => {
   const result = { a: { b: 1 }, list: [{ time: 1 }, { time: 2 }], empty: [] };
   assert.deepEqual(JSON.parse(format(result)), result);
@@ -343,6 +359,8 @@ test('立ち回りの区間から、連続技とダウンと読めない範囲�
   assert.deepEqual(findNeutral(sections, [[250, 399]], 0, 400)[0]![1], 4.1);
   assert.deepEqual(findNeutral([], [], 600, 120), [[10, 12]]);
   assert.deepEqual(splitWalk([[10, 14.4], [20, 23], [30, 31.5]]), [10, 12, 20, 21, 30]);
+  // 動画の終わりでは、2秒が入るところまで前にずらす。
+  assert.deepEqual(splitWalk([[8.5, 10], [1, 3]], 10), [8, 1]);
 });
 
 test('ffmpeg を PATH と WinGet のリンクから探し、作業フォルダからは探さない', t => {
@@ -405,6 +423,33 @@ test('動画をコピーし、同じ動画は増やさず、別の動画は上�
   assert.equal(fs.readdirSync(path.join(vault, '動画')).length, 2);
   assert.doesNotMatch(execFileSync('git', ['-c', 'core.quotepath=false', '-C', vault, 'status', '--short',
     '--untracked-files=all'], { encoding: 'utf8' }), /動画/);
+});
+
+test('拡張子だけが違う動画や、残った短い動画と、別の試合の名前を分ける', t => {
+  const { home, vault, save } = vaultWith(t, '/動画/\n');
+  const folder = path.join(vault, '動画');
+  fs.mkdirSync(path.join(folder, '2026-01-02_ケン'), { recursive: true });
+  // 元の動画だけを消した試合。
+  fs.writeFileSync(path.join(folder, '2026-01-02_ケン', '2026-01-02_ケン_0m05s.mp4'), 'clip-0');
+  assert.equal(save()['saved'], '動画/2026-01-02_ケン_2/2026-01-02_ケン_2.mp4');
+  const other = path.join(home, '録画 2.mkv');
+  fs.writeFileSync(other, 'match-2');
+  assert.equal(save(other)['saved'], '動画/2026-01-02_ケン_3/2026-01-02_ケン_3.mkv');
+  assert.ok(!fs.readdirSync(folder, { recursive: true }).some(name => String(name).endsWith('.part')));
+});
+
+test('一部だけが Git の対象から外れていても、移せた動画と移せなかった動画を伝える', t => {
+  const { vault } = vaultWith(t, '/動画/*\n!/動画/2026-01-03_ケン/\n');
+  const folder = path.join(vault, '動画');
+  fs.mkdirSync(folder);
+  for (const name of ['2026-01-02_ケン.mp4', '2026-01-03_ケン.mp4']) fs.writeFileSync(path.join(folder, name), name);
+  const tidy = () => saveVideo(['--vault', vault, '--tidy']).output as { moved: string[]; skipped: { name: string }[] };
+  const first = tidy();
+  assert.deepEqual(first.moved, ['2026-01-02_ケン/2026-01-02_ケン.mp4']);
+  assert.deepEqual(first.skipped.map(file => file.name), ['2026-01-03_ケン.mp4']);
+  // 拡張子だけが違う別の試合は、同じフォルダに混ぜない。
+  fs.writeFileSync(path.join(folder, '2026-01-02_ケン.mkv'), 'match-2');
+  assert.deepEqual(tidy().skipped.map(file => file.name).sort(), ['2026-01-02_ケン.mkv', '2026-01-03_ケン.mp4']);
 });
 
 test('Git の対象なら何もコピーせず、設定も変えない', t => {

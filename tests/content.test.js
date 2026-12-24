@@ -26,6 +26,13 @@ test('README の導入コマンドと前提ソフト', () => {
   }
 });
 
+test('README のスキルの数と一覧が、配るスキルと一致する', () => {
+  const skills = fs.readdirSync(path.join(project, 'skills'));
+  assert.ok(readme.includes(`手伝う${skills.length}つのスキル`));
+  assert.ok(readme.includes(`「入れました」が${skills.length * 2}行並び`) && readme.includes(`「入れました」が${skills.length * 2}行あるか`));
+  for (const skill of skills) assert.ok(readme.includes('| `' + skill + '` |'), skill);
+});
+
 test('配布文書に環境固有のパスを残さない', () => {
   const skills = files(path.join(project, 'skills'));
   for (const file of [...skills, 'README.md', 'CHANGELOG.md']) {

@@ -177,6 +177,12 @@ export function findDamage(life: Life[], player: 1 | 2, offset = 0): Damage[] {
   const refills: [number[], number[]] = [[], []];
   for (const side of [0, 1] as const) {
     const readable = life.flatMap((value, i) => value[side] === null ? [] : [{ frame: i, value: value[side] }]);
+    // ラウンドの直後に大きく減ることもあるので、満タンは0.5秒続けば認める。
+    let full = 0;
+    for (const { frame, value } of readable) {
+      full = value >= 90 ? full + 1 : 0;
+      if (full === FPS / 2) refills[side].push(frame);
+    }
     let level: number | null = null;
     let current: Damage | null = null;
     let last = -Infinity;
@@ -205,15 +211,14 @@ export function findDamage(life: Life[], player: 1 | 2, offset = 0): Damage[] {
         // ラウンドの切り替わりで増えたら、そこから数え直す。短い間だけ増えて見えるのは、演出の読み違い。
         level = low;
         current = null;
-        if (low >= 90) refills[side].push(window.find(item => item.value >= 90)!.frame);
       } else if (value < level - 1) lose(window[Math.min(LIFE_TRIM, window.length - 1)]!.frame, value);
       // 残りがなくなるとバーが消える。相手のバーだけが見え続け、次に見えたときに増えていれば、倒されている。
       const next = readable[i + 1];
       const until = next?.frame ?? life.length;
       if (level === null || level < 1 || until - frame < LIFE_HOLD) return;
-      // 切り替わりの演出は1コマだけ違う値に見えることがあるので、続く0.5秒の中央の値で比べる。
+      // 演出は数コマだけ体力のように見えることがあるので、続く0.5秒の半分以上で読めたときの、中央の値で比べる。
       const back = readable.slice(i + 1, i + 1 + FPS / 2).filter(item => item.frame < until + FPS / 2).map(item => item.value).sort((a, b) => a - b);
-      if (back.length && back[back.length >> 1]! <= level + 1.5) return;
+      if (back.length >= FPS / 4 && back[back.length >> 1]! <= level + 1.5) return;
       const other = life.slice(frame + 1, until).filter(value => value[1 - side] !== null).length;
       if (other >= LIFE_HOLD) lose(frame + 1, 0);
     });
@@ -222,7 +227,7 @@ export function findDamage(life: Life[], player: 1 | 2, offset = 0): Damage[] {
   let over = Infinity;
   let resume = -Infinity;
   return found.sort((a, b) => a.time - b.time || a.end - b.end).filter(item => {
-    // 相打ちで同時に倒れたときは、両方を残す。
+    // 倒した連続技の間に始まった減りは残す。
     if (item.time > over && item.time < resume) return false;
     if (item.left === 0) {
       const side = (item.player === 'self' ? player : 3 - player) - 1;
@@ -621,7 +626,8 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
     + `[m]crop=${AREA.width}:${AREA.height}:${AREA.x}:${AREA.y}[meter];`
     + LIFE.x.map((x, i) => `[${'ab'[i]}]crop=${LIFE.width}:${LIFE_ROWS}:${x}:${LIFE.y},`
       + `scale=${LIFE.pixels}:${LIFE_ROWS}:flags=neighbor[life${i}];`).join('')
-    + '[life0][life1]hstack[life];[meter][life]vstack',
+    // 重ねてから変換すると、ffmpeg の版によって体力の色が変わるので、先に rgb へ変換する。
+    + '[life0][life1]hstack,format=rgb24[life];[meter]format=rgb24[m2];[m2][life]vstack',
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   child.stderr.setEncoding('utf8').on('data', (text: string) => { errors = (errors + text).slice(-2000); });
@@ -634,6 +640,7 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
   const offset = Math.round(from * FPS);
   const life: Life[] = [];
   let last: Life = [null, null];
+  let hidden = 0;
   const buffer = Buffer.alloc(FRAME_BYTES);
   let filled = 0;
   let frames = 0;
@@ -647,6 +654,9 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
       timeline.add(offset + frames++, readMeter(buffer));
       const now = readLife(buffer.subarray(METER_BYTES), last);
       last = [now[0] ?? last[0], now[1] ?? last[1]];
+      // 両方が長く消えたら、試合の外の画面。明るい背景を残りわずかの体力と読まないよう、覚えた残りを捨てる。
+      hidden = now[0] === null && now[1] === null ? hidden + 1 : 0;
+      if (hidden >= FPS * 3) last = [null, null];
       life.push(now);
       filled = 0;
     }
@@ -660,6 +670,7 @@ function makeShots(video: string, times: number[], out: string): string[] {
   fs.mkdirSync(out, { recursive: true });
   return times.map(time => {
     const file = path.join(out, `shot-${time.toFixed(2)}.jpg`);
+    fs.rmSync(file, { force: true });
     const result = spawnSync(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-y', '-ss', String(Math.max(0, time - 0.3)),
       '-i', video, '-an', '-vf', 'fps=5,scale=960:540,tile=2x2', '-frames:v', '1', '-q:v', '3', file],
     { encoding: 'utf8' });
@@ -670,12 +681,12 @@ function makeShots(video: string, times: number[], out: string): string[] {
   });
 }
 
-/** 立ち回りの区間を2秒ずつに分ける。残りが1秒以上なら、前の組と重ねて1組にする。1秒未満なら省く。 */
-export function splitWalk(ranges: [number, number][]): number[] {
+/** 立ち回りの区間を2秒ずつに分ける。動画の終わりをまたぐ組は、2秒が入るところまで前にずらす。残りが1秒以上なら、前の組と重ねて1組にする。1秒未満なら省く。 */
+export function splitWalk(ranges: [number, number][], length = Infinity): number[] {
   return ranges.flatMap(([from, to]) => {
     const count = Math.max(1, Math.floor((to - from) / BLOCK.seconds + 0.5));
     return Array.from({ length: count }, (_, i) =>
-      Math.max(0, Math.round(Math.min(from + i * BLOCK.seconds, Math.max(from, to - BLOCK.seconds)) * 10) / 10));
+      Math.max(0, Math.floor(Math.min(from + i * BLOCK.seconds, Math.max(from, to - BLOCK.seconds), length - BLOCK.seconds) * 10 + 0.001) / 10));
   });
 }
 
@@ -686,6 +697,8 @@ function makeSheets(video: string, starts: number[], player: 1 | 2, out: string)
   for (let i = 0; i < starts.length; i += BLOCK.perSheet) {
     const blocks = starts.slice(i, i + BLOCK.perSheet);
     const file = path.join(out, `walk-${sheets.length + 1}.jpg`);
+    // 前に作った別の画像を、今回のものとして返さない。
+    fs.rmSync(file, { force: true });
     const filter = blocks.map((_, k) => `[${k}:v]fps=${FPS},scale=1920:1080,split[a${k}][b${k}];`
       + `[a${k}]select='not(mod(n,${FPS / 2}))',scale=480:270,tile=2x2:nb_frames=4,trim=end_frame=1[c${k}];`
       + `[b${k}]select='eq(n,${BLOCK.seconds * FPS - 6})',crop=150:660:${player === 1 ? 35 : 1735}:225,scale=122:540,trim=end_frame=1[d${k}];`
@@ -743,9 +756,9 @@ async function main(args: string[]): Promise<object> {
       }
       return [start!, end] as [number, number];
     });
-    const starts = splitWalk(ranges);
+    const starts = splitWalk(ranges, info.seconds);
     if (starts.length > MAX_SHEETS * BLOCK.perSheet) {
-      throw new VideoError('invalid-argument', `立ち回りの一覧は、合計${MAX_SHEETS * BLOCK.perSheet * BLOCK.seconds}秒までです。長い区間から選んでください。`);
+      throw new VideoError('invalid-argument', `立ち回りの一覧は、2秒ずつの組で${MAX_SHEETS * BLOCK.perSheet}組までです（指定は${starts.length}組。2秒未満の区間も1組）。長い区間から選んでください。`);
     }
     return { video: info, sheets: makeSheets(video, starts, player, path.resolve(values.out)) };
   }
