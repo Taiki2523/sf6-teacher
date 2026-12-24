@@ -1,0 +1,455 @@
+// 録画のフレームメーターを読み、評価の候補を JSON で返す。良し悪しは決めない。
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+// 1920x1080 にそろえた画面での、メーターの位置。色の情報が2画素ごとなので、偶数にする。
+const AREA = { x: 350, y: 764, width: 1220, height: 140 };
+const FRAME_BYTES = AREA.width * AREA.height * 3;
+const COLUMNS = 80;
+const PITCH = 15;
+const FIRST_X = 9;
+const ROW_Y = [42, 83] as const;
+const BORDER_Y = [37, 65, 76, 104] as const;
+const FPS = 60;
+const MAX_SHOTS = 12;
+
+export type State = 'startup' | 'active' | 'recovery' | 'stun' | 'air' | 'free' | 'other' | 'unknown';
+export type Reading = [State[], State[]];
+/** start は、直前のマスと続いていないことを示す。 */
+export type Cell = { frame: number; p1: State; p2: State; start: boolean };
+type Run = { state: State; from: number; to: number };
+
+export type Scene = {
+  id: string;
+  time: number;
+  kind: 'punish' | 'antiair' | 'wakeup';
+  result: string;
+  advantage?: number | null;
+  wait?: number | null;
+  startup?: number | null;
+  late?: number | null;
+  selfStun?: boolean;
+  attackStart?: number | null;
+  attackEnd?: number | null;
+  unknown: string[];
+};
+
+export class VideoError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function classify(r: number, g: number, b: number): State {
+  const max = Math.max(r, g, b);
+  const range = max - Math.min(r, g, b);
+  if (max < 60) return 'free';
+  if (range / max < 0.35) return 'unknown';
+  let hue = max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
+  hue *= 60;
+  if (hue > 40 && hue < 75) return 'stun';
+  // 圧縮で緑と水色の色合いが近づくため、書かれたばかりのマスの明るさでも分ける。
+  if (hue > 140 && hue < 200 && max >= 215) return 'air';
+  if (hue > 140 && hue < 192) return 'startup';
+  if (hue >= 192 && hue < 230) return 'recovery';
+  if (hue > 310 || hue < 15) return 'active';
+  return 'other';
+}
+
+/** メーターの部分の画素（rgb24）を読む。枠が見えなければ null。 */
+export function readMeter(pixels: Uint8Array): Reading | null {
+  let dark = 0;
+  for (const y of BORDER_Y) {
+    for (let i = 0; i < COLUMNS; i++) {
+      const p = (y * AREA.width + FIRST_X + i * PITCH + 6) * 3;
+      if (Math.max(pixels[p]!, pixels[p + 1]!, pixels[p + 2]!) < 70) dark++;
+    }
+  }
+  if (dark < BORDER_Y.length * COLUMNS * 0.9) return null;
+  const middle = (x: number, y: number, channel: number) => {
+    const values: number[] = [];
+    for (let dy = 0; dy < 4; dy++) {
+      for (let dx = 0; dx < 4; dx++) values.push(pixels[((y + dy) * AREA.width + x + dx) * 3 + channel]!);
+    }
+    values.sort((a, b) => a - b);
+    return (values[7]! + values[8]!) / 2;
+  };
+  const row = (y: number) => Array.from({ length: COLUMNS }, (_, i) => {
+    const x = FIRST_X + i * PITCH + 4;
+    return classify(middle(x, y, 0), middle(x, y, 1), middle(x, y, 2));
+  });
+  return [row(ROW_Y[0]), row(ROW_Y[1])];
+}
+
+const isEmpty = (reading: Reading, i: number) => reading[0][i] === 'free' && reading[1][i] === 'free';
+
+/** コマごとの表示から、書かれた順のマスを復元する。 */
+export class Timeline {
+  cells: Cell[] = [];
+  unreadable: [number, number][] = [];
+  #previous: Reading | null = null;
+  #column = -1;
+  #sectionStart = 0;
+  #startNext = true;
+  #written = 0;
+
+  add(frame: number, now: Reading | null): void {
+    if (!now) {
+      const last = this.unreadable.at(-1);
+      if (last && last[1] === frame - 1) last[1] = frame;
+      else this.unreadable.push([frame, frame]);
+      // 隠れている間に書かれたマスは分からないので、続きとして数えない。
+      this.#previous = null;
+      return;
+    }
+    const before = this.#previous;
+    this.#previous = now;
+    if (!before) {
+      this.#begin(now, frame);
+      return;
+    }
+    const changed: number[] = [];
+    let cleared = 0;
+    for (let i = 0; i < COLUMNS; i++) {
+      if (now[0][i] === before[0][i] && now[1][i] === before[1][i]) continue;
+      changed.push(i);
+      if (isEmpty(now, i) && !isEmpty(before, i)) cleared++;
+    }
+    if (cleared >= 5) {
+      this.#begin(now, frame);
+      return;
+    }
+    if (changed.length) {
+      let advance = 0;
+      for (const i of changed) {
+        const distance = (i - this.#column + COLUMNS) % COLUMNS;
+        // 書かれた先頭の次には、両方の段に空きのマスが1つ出る。
+        if (distance >= 1 && distance <= 4) advance = Math.max(advance, isEmpty(now, i) ? distance - 1 : distance);
+      }
+      if (!advance) advance = this.#jump(now, changed);
+      // 2周目に入ると前の周がまとめて暗くなり、書かれていないマスも変わったように見える。
+      else if (changed.length > 10) advance = 1;
+      // メーターは1コマに1マスずつ進む。速すぎる変化は、暗転などをメーターと読み違えたもの。
+      if (advance > frame - this.#written + 3) {
+        this.#begin(now, frame);
+        return;
+      }
+      if (advance) this.#written = frame;
+      for (let i = 0; i < advance; i++) this.#push(frame, now);
+    }
+    this.#settle(now);
+  }
+
+  /** 両者が動ける間に進んだ空きのマスは変化が見えない。次の変化までが空きなら、その分を進める。 */
+  #jump(now: Reading, changed: number[]): number {
+    for (let distance = 5; distance < COLUMNS - 5; distance++) {
+      const i = (this.#column + distance) % COLUMNS;
+      if (isEmpty(now, i)) continue;
+      return changed.includes(i) ? distance : 0;
+    }
+    return 0;
+  }
+
+  #begin(now: Reading, frame: number): void {
+    this.#written = frame;
+    this.#startNext = true;
+    this.#sectionStart = this.cells.length;
+    // 空のメーターは左端から始まる。途中から見えた場合は、空きの直前を先頭とみなす。
+    this.#column = -1;
+    for (let i = 0; i < COLUMNS; i++) {
+      if (!isEmpty(now, i) && isEmpty(now, (i + 1) % COLUMNS)) {
+        this.#column = i;
+        break;
+      }
+    }
+  }
+
+  #push(frame: number, now: Reading): void {
+    this.#column = (this.#column + 1) % COLUMNS;
+    this.cells.push({ frame, p1: now[0][this.#column]!, p2: now[1][this.#column]!, start: this.#startNext });
+    this.#startNext = false;
+  }
+
+  /** 数字の表示などで後から変わるため、書かれた直後の値で決めずに読み直す。前の周は暗くなるので読まない。 */
+  #settle(now: Reading): void {
+    for (let back = 0; back <= Math.min(this.#column, 40); back++) {
+      const index = this.cells.length - 1 - back;
+      if (index < this.#sectionStart) return;
+      const column = this.#column - back;
+      const cell = this.cells[index]!;
+      if (now[0][column] !== 'unknown') cell.p1 = now[0][column]!;
+      if (now[1][column] !== 'unknown') cell.p2 = now[1][column]!;
+    }
+  }
+
+  /** 区切りごとに分ける。数字が重なって読めないマスは、その区間の値で補う。 */
+  sections(): Cell[][] {
+    const sections: Cell[][] = [];
+    for (const cell of this.cells) {
+      if (cell.start) sections.push([]);
+      sections.at(-1)!.push({ ...cell });
+    }
+    for (const section of sections) {
+      for (const player of ['p1', 'p2'] as const) {
+        for (const run of runs(section, player)) {
+          // 数字は最大3マスに重なる。長い白は別の状態なので補わない。
+          if (run.state !== 'unknown' || run.to - run.from > 3 || run.from === 0) continue;
+          for (let i = run.from; i < run.to; i++) section[i]![player] = section[run.from - 1]![player];
+        }
+        // 圧縮や数字の縁による短い読み違いを、前後のつながりから直す。空きと持続は、実際に1マスだけのことがある。
+        const list = runs(section, player);
+        list.forEach((run, i) => {
+          const before = list[i - 1]?.state;
+          const after = list[i + 1]?.state;
+          const length = run.to - run.from;
+          if (!before || !after || ['free', 'active'].includes(run.state) || before === 'free' || after === 'free' || length > 2) return;
+          const inside = before === after;
+          const inStartup = (before === 'startup' || before === 'air') && (after === 'startup' || after === 'active')
+            && run.state !== 'startup';
+          if (!(inside && (length === 1 || run.state === 'air' || run.state === 'startup')) && !inStartup) return;
+          for (let k = run.from; k < run.to; k++) section[k]![player] = before;
+        });
+      }
+    }
+    return sections;
+  }
+}
+
+function runs(cells: Cell[], player: 'p1' | 'p2'): Run[] {
+  const result: Run[] = [];
+  cells.forEach((cell, i) => {
+    const last = result.at(-1);
+    if (last && last.state === cell[player]) last.to = i + 1;
+    else result.push({ state: cell[player], from: i, to: i + 1 });
+  });
+  return result;
+}
+
+type Attack = { from: number; startup: number; active: number; end: number };
+
+/** 発生の後に持続が続く並びを、攻撃とみなす。無敵のある技は、発生が白く表示される。 */
+function attacks(list: Run[]): Attack[] {
+  return list.flatMap((run, i) => {
+    const next = list[i + 1];
+    if ((run.state !== 'startup' && run.state !== 'unknown') || next?.state !== 'active') return [];
+    return [{ from: run.from, startup: run.to - run.from + 1, active: next.from, end: next.to }];
+  });
+}
+
+export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
+  const found: Omit<Scene, 'id'>[] = [];
+  for (const cells of sections) {
+    const own = runs(cells, player === 1 ? 'p1' : 'p2');
+    const other = runs(cells, player === 1 ? 'p2' : 'p1');
+    const ownAttacks = attacks(own);
+    const otherAttacks = attacks(other);
+    const time = (i: number) => Math.round(cells[Math.min(i, cells.length - 1)]!.frame / FPS * 100) / 100;
+    const stunned = (list: Run[], from: number, to: number) =>
+      list.some(run => run.state === 'stun' && run.from >= from && run.from <= to);
+
+    for (const run of own) {
+      if (run.state !== 'stun' || run.to >= cells.length) continue;
+      const busy = other.filter(r => r.to > run.to && (r.state === 'recovery' || r.state === 'active'));
+      if (!busy[0] || busy[0].from > run.to) continue;
+      let end = run.to;
+      for (const r of busy) if (r.from <= end) end = r.to;
+      const advantage = end - run.to;
+      if (advantage < 4) continue;
+      const attack = ownAttacks.find(a => a.from >= run.to && a.from <= end + 10);
+      const pressed = own.find(r => r.from >= run.to && r.from <= end + 10 && r.state !== 'free');
+      const unknown = pressed && ['unknown', 'other'].includes(pressed.state) ? ['wait', 'startup'] : [];
+      // メーターが先に止まると、相手の硬直がどこまで続いたか分からない。
+      const cut = end >= cells.length;
+      if (cut) unknown.push('advantage');
+      const wait = attack ? attack.from - run.to : null;
+      const late = attack && !cut ? wait! + attack.startup - advantage : null;
+      found.push({ time: time(run.to), kind: 'punish',
+        result: unknown.length ? 'unknown' : !attack ? 'none' : late! > 0 ? 'late' : 'in-time',
+        advantage: cut ? null : advantage, wait, startup: attack?.startup ?? null,
+        late: late !== null && late > 0 ? late : null, unknown });
+    }
+
+    for (const run of other) {
+      if (run.state !== 'air' || run.to - run.from < 10) continue;
+      // 空中の攻撃は、水色の後に発生と持続として続く。
+      let end = run.to;
+      for (const r of other) if (r.from === end && (r.state === 'startup' || r.state === 'active')) end = r.to;
+      const tries = ownAttacks.filter(a => a.active >= run.from && a.active <= end);
+      const attack = tries.find(a => stunned(other, a.active, a.end + 1)) ?? tries.at(-1);
+      // 本人も空中か行動不能なら、対空を選べる場面ではない。
+      const ready = cells.slice(run.from, run.to).filter(cell => cell[player === 1 ? 'p1' : 'p2'] === 'free').length;
+      if (!attack && ready < 10) continue;
+      found.push({ time: time(attack ? attack.active : run.to), kind: 'antiair',
+        result: !attack ? 'none' : stunned(other, attack.active, attack.end + 1) ? 'hit' : 'no-hit',
+        startup: attack?.startup ?? null, selfStun: stunned(own, run.from, end + 3), unknown: [] });
+    }
+
+    for (const [result, down, attackers, risers] of [
+      ['self', own, otherAttacks, ownAttacks], ['opponent', other, ownAttacks, otherAttacks],
+    ] as const) {
+      for (const run of down) {
+        // ガードや通常のやられより長いものを、ダウンとみなす。
+        if (run.state !== 'stun' || run.to - run.from < 40 || run.to >= cells.length) continue;
+        const attack = attackers.find(a => a.end > run.to - 10 && a.active <= run.to + 20);
+        const riser = risers.find(a => a.from >= run.to && a.from <= run.to + 20);
+        if (!attack && !riser) continue;
+        // 攻撃の硬直に反撃された場面も含めるため、起き上がった側の硬直が終わるまでを見る。
+        const recovery = riser && (down === own ? own : other).find(r => r.from === riser.end && r.state === 'recovery');
+        const last = Math.max(attack?.end ?? 0, recovery?.to ?? riser?.end ?? 0) + 3;
+        found.push({ time: time(run.to), kind: 'wakeup', result,
+          attackStart: attack ? attack.active - run.to : null, attackEnd: attack ? attack.end - run.to : null,
+          wait: riser ? riser.from - run.to : null, startup: riser?.startup ?? null,
+          selfStun: stunned(own, run.to, last), unknown: [] });
+      }
+    }
+  }
+  return found.sort((a, b) => a.time - b.time)
+    .map((scene, i) => ({ id: 's' + String(i + 1).padStart(2, '0'), ...scene }));
+}
+
+/** 導入の直後は PATH に反映されないので、WinGet のリンクの場所も探す。 */
+export function findTool(name: 'ffmpeg' | 'ffprobe', env = process.env): string {
+  const file = process.platform === 'win32' ? name + '.exe' : name;
+  const folders = (env['PATH'] ?? env['Path'] ?? '').split(path.delimiter);
+  if (env['LOCALAPPDATA']) folders.push(path.join(env['LOCALAPPDATA'], 'Microsoft', 'WinGet', 'Links'));
+  // 相対の指定は、作業フォルダに置かれたファイルを実行しないように除く。
+  const found = folders.filter(folder => path.isAbsolute(folder)).map(folder => path.join(folder, file))
+    .find(candidate => fs.existsSync(candidate));
+  if (!found) throw new VideoError('ffmpeg-not-found', name + ' が見つかりません。');
+  return found;
+}
+
+type Video = { seconds: number; width: number; height: number; fps: number };
+
+function probe(video: string): Video {
+  const result = spawnSync(findTool('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    'stream=width,height,avg_frame_rate:format=duration', '-of', 'json', video], { encoding: 'utf8' });
+  let data: any;
+  try { data = JSON.parse(result.stdout); } catch { /* 下で失敗にする */ }
+  const stream = data?.streams?.[0];
+  if (!stream) throw new VideoError('unsupported-video', '動画として読めません。');
+  const [top, bottom] = String(stream.avg_frame_rate).split('/').map(Number);
+  const info = { seconds: Math.round(Number(data.format?.duration) * 10) / 10, width: stream.width,
+    height: stream.height, fps: Math.round(top! / (bottom || 1) * 10) / 10 };
+  if (Math.abs(info.width / info.height - 16 / 9) > 0.01 || !(info.fps >= 59) || !(info.seconds > 0)) {
+    throw new VideoError('unsupported-video',
+      `画面比16:9、毎秒60コマの動画が必要です（${info.width}x${info.height}、毎秒${info.fps}コマ）。`);
+  }
+  return info;
+}
+
+async function readTimeline(video: string, from: number, to: number): Promise<{ timeline: Timeline; frames: number }> {
+  const child = spawn(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-ss', String(from), '-i', video,
+    '-t', String(to - from), '-an', '-vf',
+    `fps=${FPS},scale=1920:1080,format=yuv420p,crop=${AREA.width}:${AREA.height}:${AREA.x}:${AREA.y}`,
+    '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let errors = '';
+  child.stderr.setEncoding('utf8').on('data', (text: string) => { errors = (errors + text).slice(-2000); });
+  const closed = new Promise<number | null>((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', resolve);
+  });
+  closed.catch(() => {});
+  const timeline = new Timeline();
+  const offset = Math.round(from * FPS);
+  const buffer = Buffer.alloc(FRAME_BYTES);
+  let filled = 0;
+  let frames = 0;
+  for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
+    for (let i = 0; i < chunk.length;) {
+      const size = Math.min(FRAME_BYTES - filled, chunk.length - i);
+      chunk.copy(buffer, filled, i, i + size);
+      filled += size;
+      i += size;
+      if (filled < FRAME_BYTES) continue;
+      timeline.add(offset + frames++, readMeter(buffer));
+      filled = 0;
+    }
+  }
+  if (await closed !== 0 || !frames) throw new VideoError('unsupported-video', '動画を読み取れません。' + errors.trim());
+  return { timeline, frames };
+}
+
+/** 指定した時刻の前後4コマを、2列2段の1枚にする。 */
+function makeShots(video: string, times: number[], out: string): string[] {
+  fs.mkdirSync(out, { recursive: true });
+  return times.map(time => {
+    const file = path.join(out, `shot-${time.toFixed(2)}.jpg`);
+    const result = spawnSync(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-y', '-ss', String(Math.max(0, time - 0.3)),
+      '-i', video, '-an', '-vf', 'fps=5,scale=960:540,tile=2x2', '-frames:v', '1', '-q:v', '3', file],
+    { encoding: 'utf8' });
+    if (result.status !== 0 || !fs.existsSync(file)) {
+      throw new VideoError('unsupported-video', `${time}秒の画像を作れません。` + (result.stderr ?? '').trim());
+    }
+    return file;
+  });
+}
+
+function seconds(text: string | undefined, name: string, fallback: number, limit: number): number {
+  if (text === undefined) return fallback;
+  const value = Number(text);
+  if (!text.trim() || !(value >= 0) || value > limit) {
+    throw new VideoError('invalid-argument', `${name} には0から${limit}までの秒を指定してください。`);
+  }
+  return value;
+}
+
+async function main(args: string[]): Promise<object> {
+  let values;
+  try {
+    ({ values } = parseArgs({ args, options: { video: { type: 'string' }, player: { type: 'string' },
+      from: { type: 'string' }, to: { type: 'string' }, shots: { type: 'string' }, out: { type: 'string' } } }));
+  } catch (error) {
+    throw new VideoError('invalid-argument', (error as Error).message);
+  }
+  const video = values.video && path.resolve(values.video);
+  if (!video || !fs.statSync(video, { throwIfNoEntry: false })?.isFile()) {
+    throw new VideoError('video-not-found', '動画のファイルが見つかりません。');
+  }
+  if (values.shots === undefined && values.player !== '1' && values.player !== '2') {
+    throw new VideoError('player-required', '--player に、本人が PLAYER1 なら1、PLAYER2 なら2を指定してください。');
+  }
+  const info = probe(video);
+  if (values.shots !== undefined) {
+    if (!values.out) throw new VideoError('invalid-argument', '--out に画像の置き場所を指定してください。');
+    const times = values.shots.split(',').map(text => seconds(text, '--shots', 0, info.seconds));
+    if (times.length > MAX_SHOTS) throw new VideoError('invalid-argument', `画像は1回${MAX_SHOTS}枚までです。`);
+    return { video: info, shots: makeShots(video, times, path.resolve(values.out)) };
+  }
+  const from = seconds(values.from, '--from', 0, info.seconds);
+  const to = seconds(values.to, '--to', info.seconds, info.seconds);
+  if (to <= from) throw new VideoError('invalid-argument', '--to は --from より後にしてください。');
+  const { timeline, frames } = await readTimeline(video, from, to);
+  const hidden = timeline.unreadable.reduce((sum, [a, b]) => sum + b - a + 1, 0);
+  if (hidden === frames || !timeline.cells.length) {
+    throw new VideoError('meter-not-found', 'フレームメーターが見つかりません。');
+  }
+  const round = (frame: number) => Math.round(frame / FPS * 10) / 10;
+  return {
+    video: info,
+    coverage: { read: Math.round((1 - hidden / frames) * 1000) / 1000,
+      // 一瞬の乱れは省き、見ていない範囲として伝えるべき長さだけを返す。
+      unreadable: timeline.unreadable.filter(([a, b]) => b - a >= FPS / 2).map(([a, b]) => [round(a), round(b + 1)]) },
+    scenes: findScenes(timeline.sections(), Number(values.player) as 1 | 2),
+  };
+}
+
+export function isMain(url: string): boolean {
+  // --link で入れた場合は起動時のパスがリンクになるので、実際の場所で比べる。
+  return !!process.argv[1] && fs.realpathSync.native(process.argv[1]) === fs.realpathSync.native(fileURLToPath(url));
+}
+
+if (isMain(import.meta.url)) {
+  try {
+    console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
+  } catch (error) {
+    const known = error instanceof VideoError;
+    console.log(JSON.stringify({ error: known ? error.code : 'unexpected', message: (error as Error).message }));
+    process.exitCode = 1;
+  }
+}

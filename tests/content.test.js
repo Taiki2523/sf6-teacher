@@ -41,7 +41,7 @@ test('困ったときの見出しと導入時の表示が一致する', () => {
   assert.deepEqual(headings, ['npx.cmd や git が見つからない', '「スクリプトの実行が無効」と出る',
     'EALLOWGIT と出る', 'スキルが現れない', '「飛ばしました」と出る',
     'Git の名前とメールアドレスを聞かれる', 'dubious ownership と出る、または記録を Git に保存できない',
-    'フレーム表を取り込めない', 'HTML から Obsidian へのリンクが開かない']);
+    'フレーム表を取り込めない', '動画を評価できない', 'HTML から Obsidian へのリンクが開かない']);
   assert.ok(read('bin/install.js').includes('飛ばしました'));
 });
 
@@ -70,6 +70,21 @@ test('左右別の記録の決まりを、提案・記録・成長評価から�
   assert.ok(coach.split('## 相談と練習提案')[1].split('\n## ')[0].includes(link));
   assert.ok(coach.split('## 結果報告と成長確認')[1].split('\n## ')[0].includes(link));
   assert.ok(read(path.join(dir, 'references/成長評価.md')).includes('[左右別の記録](左右別の記録.md)'));
+});
+
+test('動画の評価を入口から案内し、推定と本人の報告を分ける', () => {
+  const dir = path.join(project, 'skills/sf6-coach');
+  assert.ok(read(path.join(dir, 'SKILL.md')).includes('[動画の評価](references/動画の評価.md)'));
+  const guide = read(path.join(dir, 'references/動画の評価.md'));
+  for (const [, script] of guide.matchAll(/scripts\/([\w-]+\.mts)/g)) {
+    assert.ok(fs.statSync(path.join(dir, 'scripts', script)).isFile(), script);
+  }
+  const code = read(path.join(dir, 'scripts/analyze-video.mts')) + read(path.join(dir, 'scripts/save-video.mts'));
+  for (const name of ['ffmpeg-not-found', 'meter-not-found', 'unsupported-video', 'not-ignored', 'git-failed', 'no-space']) {
+    assert.ok(guide.includes('`' + name + '`') && code.includes("'" + name + "'"), name);
+  }
+  assert.match(read(path.join(dir, 'references/成長評価.md')), /動画からの推定/);
+  assert.ok(read('skills/sf6-setup/assets/vault/_gitignore').split('\n').includes('/動画/'));
 });
 
 test('README の1行は日本語と空白を含む保管庫だけを許可する', t => {

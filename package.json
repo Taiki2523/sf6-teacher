@@ -1,6 +1,6 @@
 {
   "name": "sf6-skills",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "private": true,
   "description": "ストリートファイター6の育成保管庫（Obsidian）で使う、ClaudeとCodex向けのスキル",
@@ -11,6 +11,10 @@
     "skills:uninstall": "node bin/install.js --uninstall"
   },
   "files": ["bin/", "skills/", "CHANGELOG.md"],
-  "engines": { "node": ">=18" },
-  "os": ["win32"]
+  "engines": { "node": ">=22.18" },
+  "os": ["win32"],
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
 }

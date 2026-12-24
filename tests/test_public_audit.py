@@ -59,7 +59,7 @@ class AuditTests(unittest.TestCase):
 
     def test_vault_paths(self):
         for path in ("練習記録/一覧.base", "週次レビュー/週次レビュー一覧.md", "成長管理/履歴.csv",
-                     "キャラ対策/画像.png", "ロードマップ/計画", "コンボ/フレームデータ/.gitkeep",
+                     "キャラ対策/画像.png", "動画/対戦.mp4", "ロードマップ/計画", "コンボ/フレームデータ/.gitkeep",
                      "アーカイブ/過去/メモ.txt", "育成プロフィール.md", "キャラ設定.md",
                      "今日のタスク.html", "育成プロフィール.MD", "今日のタスク.HTML",
                      "成長管理/技術別ノート/技術 対空.md"):
