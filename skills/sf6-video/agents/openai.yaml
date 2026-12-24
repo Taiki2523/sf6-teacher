@@ -1,0 +1,4 @@
+interface:
+  display_name: "SF6動画の評価"
+  short_description: "録画したリプレイから、負けた原因と直し方を見つけ、練習と対策に反映"
+  default_prompt: "$sf6-video でこの動画を評価してください。"

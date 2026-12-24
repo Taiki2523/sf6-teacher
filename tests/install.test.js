@@ -7,7 +7,7 @@ const { project, temporaryHome, install, copy } = require('./helpers');
 const { version } = require('../package.json');
 
 const destinations = home => ['.claude', '.agents'].flatMap(root =>
-  ['sf6-coach', 'sf6-setup', 'sf6-task'].map(name => join(home, root, 'skills', name)));
+  ['sf6-coach', 'sf6-setup', 'sf6-task', 'sf6-video'].map(name => join(home, root, 'skills', name)));
 const marker = dir => join(dir, '.sf6-skills.json');
 const read = file => fs.readFileSync(file, 'utf8');
 
@@ -24,7 +24,7 @@ for (const force of [false, true]) {
     const args = [...(uninstall ? ['--uninstall'] : []), ...(force ? ['--force'] : [])];
     test('6状態を確認 ' + args.join(' '), t => {
       const home = temporaryHome(t);
-      const [empty, clean, edited, foreign, link, other] = destinations(home);
+      const [empty, clean, edited, , foreign, link, other] = destinations(home);
       assert.equal(install(home).code, 0);
       destinations(home).forEach(checkCopy);
       for (const dir of [empty, link, other]) fs.rmSync(dir, { recursive: true });
@@ -108,7 +108,7 @@ test('置き換えに失敗しても前の版が残る', t => {
   assert.match(result.output, /置き換え試験/);
   assert.equal(read(marker(dir)), before);
   checkCopy(dir);
-  assert.equal(fs.readdirSync(join(dir, '..')).length, 3);
+  assert.equal(fs.readdirSync(join(dir, '..')).length, destinations(home).length / 2);
 });
 
 test('配布物からのリンクは書き込む前に止める', t => {

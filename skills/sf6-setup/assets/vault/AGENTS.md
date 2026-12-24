@@ -32,7 +32,7 @@
 
 ## スキル
 
-`sf6-coach`、`sf6-task`、`sf6-setup` は全キャラ共通で、[sf6-teacher](https://github.com/Taiki2523/sf6-teacher) から入れる。保管庫の中に複製しない。見つからないときは手順を推測せず、README の「入れる」を案内する。導入コマンドは `npx.cmd --yes --allow-git=root github:Taiki2523/sf6-teacher`。
+`sf6-coach`、`sf6-task`、`sf6-video`、`sf6-setup` は全キャラ共通で、[sf6-teacher](https://github.com/Taiki2523/sf6-teacher) から入れる。保管庫の中に複製しない。見つからないときは手順を推測せず、README の「入れる」を案内する。導入コマンドは `npx.cmd --yes --allow-git=root github:Taiki2523/sf6-teacher`。
 
 ## 編集ルール
 

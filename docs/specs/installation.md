@@ -12,7 +12,7 @@ Windows PowerShell で次の1行を実行する。再実行すると最新版に
 npx.cmd --yes --allow-git=root github:Taiki2523/sf6-teacher
 ```
 
-- `sf6-setup`、`sf6-coach`、`sf6-task` をホームの `.claude/skills` と `.agents/skills` に入れる。`--uninstall` を付けると両方から外す。どの操作でも作成済みの保管庫は変えない。
+- `sf6-setup`、`sf6-coach`、`sf6-task`、`sf6-video` をホームの `.claude/skills` と `.agents/skills` に入れる。`--uninstall` を付けると両方から外す。どの操作でも作成済みの保管庫は変えない。
 - 編集済みのスキル、同名の別のスキル、開発用以外のリンクは飛ばす。リンク先がこのパッケージの `skills/<スキル名>` だと `package.json` で確かめられた場合だけ、開発用とみなす。リンク切れも飛ばす。場所と理由、退避方法、`--force` で編集が失われることを伝える。`--force` は両方の導入先に適用する。リンクを外してもリンク先は消さない。
 - スキルごとに新版を準備してから旧版を退避する。新版を配置できなければ旧版を戻す。戻せない場合は退避先を残して場所を表示する。
 - 結果と場所を日本語で示し、導入時は版も示す。すべて入ったら新しい会話の始め方、依頼例、README の URL を案内する。
