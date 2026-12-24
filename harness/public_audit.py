@@ -39,7 +39,7 @@ def allowed_email(address):
     address = address.lower()
     domain = address.partition("@")[2]
     return domain in {"example.com", "example.org", "example.net", "users.noreply.github.com",
-                      "noreply.github.com"} or address == "noreply@github.com"
+                      "noreply.github.com"} or address in {"noreply@github.com", "noreply@anthropic.com"}
 
 
 def text_kinds(line, *, identity=False):
