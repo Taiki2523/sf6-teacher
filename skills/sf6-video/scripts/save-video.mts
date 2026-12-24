@@ -1,4 +1,4 @@
-// 評価した動画を、保管庫の「動画」フォルダへコピーし、場面ごとの短い動画を切り出す。元の動画と Git の設定は変えない。
+// 評価した動画を、保管庫の「動画」の中の試合ごとのフォルダへコピーし、場面ごとの短い動画を切り出す。元の動画と Git の設定は変えない。
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -11,6 +11,58 @@ const LIMIT = 10 * 1024 ** 3;
 const MAX_CLIPS = 20;
 // 場面の前後の秒数。きっかけと結果の両方が入る長さにする。
 const CLIP = { before: 2, after: 4 };
+
+// 前の版が「動画」の直下に置いた、試合の動画と短い動画の名前。
+const MATCH = /^(\d{4}-\d\d-\d\d_.+?)(_\d+m\d\ds)?\.(?:mp4|mkv|mov|webm|m4v|avi|ts|flv)$/i;
+
+/** name は「動画」からの相対パス（区切りは /）。 */
+type Saved = { name: string; stat: fs.Stats };
+
+/** 「動画」の直下と、その1つ下のフォルダのファイルを返す。 */
+function listFiles(vault: string): Saved[] {
+  const folder = path.join(vault, FOLDER);
+  const read = (inner: string): Saved[] => fs.readdirSync(path.join(folder, inner), { withFileTypes: true })
+    .flatMap(entry => {
+      const name = path.posix.join(inner, entry.name);
+      if (entry.isFile()) return [{ name, stat: fs.statSync(path.join(folder, name)) }];
+      return entry.isDirectory() && !inner ? read(entry.name) : [];
+    });
+  return fs.existsSync(folder) ? read('') : [];
+}
+
+/** 直下にある動画と、移す先の試合のフォルダを返す。 */
+function looseFiles(files: Saved[]): { name: string; match: string }[] {
+  const flat = files.filter(file => !file.name.includes('/'));
+  const names = files.map(file => path.posix.parse(file.name).name);
+  return flat.flatMap(({ name }) => {
+    const [, match, clip] = MATCH.exec(name) ?? [];
+    // 短い動画は、元の試合の動画があるときだけ移す。
+    return match && (!clip || names.includes(match)) ? [{ name, match }] : [];
+  });
+}
+
+/** 直下の動画を試合ごとのフォルダに移す。名前は変えないので、名前だけの Obsidian のリンクはそのまま使える。 */
+function tidy(vault: string): object {
+  const moved: string[] = [];
+  const skipped: { name: string; reason: string }[] = [];
+  for (const { name, match } of looseFiles(listFiles(vault))) {
+    const target = path.join(vault, FOLDER, match, name);
+    checkIgnored(vault, `${match}/${name}`);
+    if (fs.existsSync(target)) {
+      skipped.push({ name, reason: '移す先に同じ名前があります。' });
+      continue;
+    }
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.renameSync(path.join(vault, FOLDER, name), target);
+      moved.push(`${match}/${name}`);
+    } catch (error) {
+      // 再生中の動画は移せないことがある。残りは続ける。
+      skipped.push({ name, reason: (error as Error).message });
+    }
+  }
+  return { moved, skipped };
+}
 
 function digest(file: string): string {
   const hash = crypto.createHash('sha256');
@@ -38,10 +90,15 @@ function checkIgnored(vault: string, name: string): void {
 function makeClips(vault: string, video: string, name: string, times: number[]): { time: number; file: string }[] {
   return times.map(time => {
     const at = Math.floor(time);
-    const clip = `${path.parse(name).name}_${Math.floor(at / 60)}m${String(at % 60).padStart(2, '0')}s.mp4`;
+    const match = path.posix.parse(name).name;
+    const clip = `${match}/${match}_${Math.floor(at / 60)}m${String(at % 60).padStart(2, '0')}s.mp4`;
+    // 前の版が直下に作ったものがあれば、増やさずに使う。
+    const old = path.posix.basename(clip);
+    if (fs.existsSync(path.join(vault, FOLDER, old))) return { time, file: `${FOLDER}/${old}` };
     const target = path.join(vault, FOLDER, clip);
     if (!fs.existsSync(target)) {
       checkIgnored(vault, clip);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
       const from = Math.max(0, time - CLIP.before);
       const result = spawnSync(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-n', '-ss', String(from), '-i', video,
         '-t', String(time + CLIP.after - from), '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'veryfast',
@@ -60,7 +117,7 @@ function save(args: string[], limit: number): object {
   try {
     ({ values } = parseArgs({ args, options: { vault: { type: 'string' }, video: { type: 'string' },
       date: { type: 'string' }, opponent: { type: 'string' },
-      clips: { type: 'string' } } }));
+      clips: { type: 'string' }, tidy: { type: 'boolean' } } }));
   } catch (error) {
     throw new VideoError('invalid-argument', (error as Error).message);
   }
@@ -68,6 +125,7 @@ function save(args: string[], limit: number): object {
   if (!vault || !fs.existsSync(path.join(vault, 'キャラ設定.md'))) {
     throw new VideoError('not-a-vault', 'キャラ設定.md がある保管庫を指定してください。');
   }
+  if (values.tidy) return tidy(vault);
   const video = values.video && path.resolve(values.video);
   const source = video ? fs.statSync(video, { throwIfNoEntry: false }) : undefined;
   if (!video || !source?.isFile()) throw new VideoError('video-not-found', '動画のファイルが見つかりません。');
@@ -91,10 +149,7 @@ function save(args: string[], limit: number): object {
   const folder = path.join(vault, FOLDER);
   // 特定の名前だけが外れている場合を除くため、フォルダ自体（末尾が /）も確かめる。
   checkIgnored(vault, '');
-  const list = () => !fs.existsSync(folder) ? [] : fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile())
-    .map(entry => ({ name: entry.name, stat: fs.statSync(path.join(folder, entry.name)) }));
-
-  const before = list();
+  const before = listFiles(vault);
   const same = before.filter(file => file.stat.size === source.size);
   const sum = same.length ? digest(video) : '';
   let name = same.find(file => digest(path.join(folder, file.name)) === sum)?.name;
@@ -103,13 +158,13 @@ function save(args: string[], limit: number): object {
   if (!name) {
     const { bavail, bsize } = fs.statfsSync(vault);
     if (bavail * bsize < source.size) throw new VideoError('no-space', '空き容量が足りないため、コピーしていません。');
-    const used = new Set(before.map(file => file.name.toLowerCase()));
+    const used = new Set(before.map(file => path.posix.basename(file.name).toLowerCase()));
     for (let i = 1; !name; i++) {
-      const candidate = `${date}_${opponent}${i === 1 ? '' : '_' + i}${extension}`;
-      if (!used.has(candidate.toLowerCase())) name = candidate;
+      const match = `${date}_${opponent}${i === 1 ? '' : '_' + i}`;
+      if (!used.has((match + extension).toLowerCase())) name = `${match}/${match}${extension}`;
     }
     checkIgnored(vault, name);
-    fs.mkdirSync(folder, { recursive: true });
+    fs.mkdirSync(path.join(folder, path.posix.dirname(name)), { recursive: true });
     const target = path.join(folder, name);
     try {
       fs.copyFileSync(video, target, fs.constants.COPYFILE_EXCL);
@@ -121,14 +176,14 @@ function save(args: string[], limit: number): object {
     }
   }
   const clips = makeClips(vault, video, name, times);
-  const files = list();
+  const files = listFiles(vault);
   const totalBytes = files.reduce((total, file) => total + file.stat.size, 0);
   const overLimit = totalBytes > limit;
   // コピーの日時ではなく、名前の先頭の日付で古い順に並べる。
   const oldest = overLimit ? files.filter(file => file.name !== name)
     .sort((a, b) => a.name.localeCompare(b.name, 'ja')).slice(0, 10)
     .map(file => ({ name: file.name, bytes: file.stat.size })) : [];
-  return { saved: `${FOLDER}/${name}`, reused, clips, totalBytes, overLimit, oldest };
+  return { saved: `${FOLDER}/${name}`, reused, clips, totalBytes, overLimit, oldest, loose: looseFiles(files).length };
 }
 
 export function run(args: string[], limit = LIMIT): { code: number; output: object } {

@@ -359,13 +359,13 @@ function vaultWith(t: TestContext, ignore: string) {
 test('動画をコピーし、同じ動画は増やさず、別の動画は上書きしない', t => {
   const { home, vault, video, save } = vaultWith(t, '/動画/\n');
   const first = save();
-  assert.deepEqual([first['code'], first['saved'], first['reused']], [0, '動画/2026-01-02_ケン.mp4', false]);
+  assert.deepEqual([first['code'], first['saved'], first['reused']], [0, '動画/2026-01-02_ケン/2026-01-02_ケン.mp4', false]);
   assert.equal(fs.readFileSync(path.join(vault, first['saved']), 'utf8'), 'match-1');
   assert.equal(fs.readFileSync(video, 'utf8'), 'match-1');
   assert.equal(save()['reused'], true);
   const another = path.join(home, '録画 2.mp4');
   fs.writeFileSync(another, 'match-2');
-  assert.equal(save(another)['saved'], '動画/2026-01-02_ケン_2.mp4');
+  assert.equal(save(another)['saved'], '動画/2026-01-02_ケン_2/2026-01-02_ケン_2.mp4');
   assert.equal(fs.readFileSync(path.join(vault, first['saved']), 'utf8'), 'match-1');
   assert.equal(fs.readdirSync(path.join(vault, '動画')).length, 2);
   assert.doesNotMatch(execFileSync('git', ['-c', 'core.quotepath=false', '-C', vault, 'status', '--short',
@@ -380,13 +380,13 @@ test('Git の対象なら何もコピーせず、設定も変えない', t => {
 });
 
 test('一部の動画だけが Git の対象から外れていれば、コピーしない', t => {
-  for (const ignore of ['/動画/2026-01-02_ケン.mp4\n', '*.mp4\n/動画/sf6-teacher-check\n', '/動画/*\n!/動画/2026-01-02_ケン_2.mp4\n']) {
+  for (const ignore of ['/動画/2026-01-02_ケン/\n', '*.mp4\n/動画/sf6-teacher-check\n', '/動画/*\n!/動画/2026-01-02_ケン_2/\n']) {
     const { home, vault, save } = vaultWith(t, ignore);
     save();
     const another = path.join(home, '録画 3.mp4');
     fs.writeFileSync(another, 'match-2');
     assert.equal(save(another)['error'], 'not-ignored');
-    assert.equal(fs.existsSync(path.join(vault, '動画', '2026-01-02_ケン_2.mp4')), false);
+    assert.equal(fs.existsSync(path.join(vault, '動画', '2026-01-02_ケン_2')), false);
   }
 });
 
@@ -402,6 +402,31 @@ test('上限を超えたら古い順に示し、何も消さない', t => {
   assert.deepEqual(result['oldest'].map((file: { name: string }) => file.name),
     ['2025-11-01_ルーク.mp4', '2025-12-01_ジュリ.mp4']);
   assert.equal(fs.readdirSync(path.join(vault, '動画')).length, 3);
+});
+
+test('直下の動画を試合ごとのフォルダに移し、ほかのファイルと移せないものは残す', t => {
+  const { vault, video, save } = vaultWith(t, '/動画/\n');
+  const folder = path.join(vault, '動画');
+  fs.mkdirSync(path.join(folder, '2026-01-04_ジュリ'), { recursive: true });
+  for (const name of ['2026-01-02_ケン.mp4', '2026-01-02_ケン_0m14s.mp4', '2026-01-03_ケン_2.mp4', '2026-01-03_ケン_2_1m05s.mp4',
+    '2026-01-04_ジュリ.mp4', '2026-01-04_ジュリ/2026-01-04_ジュリ.mp4', '2026-01-05_リュウ_0m10s.mp4', 'お手本.mp4']) {
+    fs.writeFileSync(path.join(folder, name), name === '2026-01-02_ケン.mp4' ? 'match-1' : name);
+  }
+  // 直下にある同じ動画は、増やさずに使う。
+  const same = save();
+  assert.deepEqual([same['saved'], same['reused'], same['loose']], ['動画/2026-01-02_ケン.mp4', true, 5]);
+  const { code, output } = saveVideo(['--vault', vault, '--tidy']);
+  const { moved, skipped } = output as { moved: string[]; skipped: { name: string }[] };
+  assert.equal(code, 0);
+  assert.deepEqual(moved.sort(), ['2026-01-02_ケン/2026-01-02_ケン.mp4', '2026-01-02_ケン/2026-01-02_ケン_0m14s.mp4',
+    '2026-01-03_ケン_2/2026-01-03_ケン_2.mp4', '2026-01-03_ケン_2/2026-01-03_ケン_2_1m05s.mp4'].sort());
+  assert.deepEqual(skipped.map(file => file.name), ['2026-01-04_ジュリ.mp4']);
+  assert.equal(fs.readFileSync(path.join(folder, '2026-01-04_ジュリ/2026-01-04_ジュリ.mp4'), 'utf8'), '2026-01-04_ジュリ/2026-01-04_ジュリ.mp4');
+  assert.deepEqual(fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile()).map(entry => entry.name).sort(),
+    ['2026-01-04_ジュリ.mp4', '2026-01-05_リュウ_0m10s.mp4', 'お手本.mp4'].sort());
+  // 移した後も、同じ動画と分かる。
+  assert.equal(save()['saved'], '動画/2026-01-02_ケン/2026-01-02_ケン.mp4');
+  assert.equal(fs.readFileSync(video, 'utf8'), 'match-1');
 });
 
 test('短い動画の時刻の指定が誤っていれば、何もコピーしない', t => {
