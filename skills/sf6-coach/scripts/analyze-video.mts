@@ -15,6 +15,8 @@ const ROW_Y = [42, 83] as const;
 const BORDER_Y = [37, 65, 76, 104] as const;
 const FPS = 60;
 const MAX_SHOTS = 12;
+// 技が当たったときの一瞬の停止より長い時間。
+const REST = 30;
 
 export type State = 'startup' | 'active' | 'recovery' | 'stun' | 'air' | 'free' | 'other' | 'unknown';
 export type Reading = [State[], State[]];
@@ -71,6 +73,24 @@ export function readMeter(pixels: Uint8Array): Reading | null {
     }
   }
   if (dark < BORDER_Y.length * COLUMNS * 0.9) return null;
+  // 暗転や暗い背景と分けるため、空きのマスにも残る、マスの間の黒い線を確かめる。
+  const brightness = (x: number, y: number) => {
+    let sum = 0;
+    for (let dy = 0; dy < 20; dy += 2) {
+      const p = ((y + dy) * AREA.width + x) * 3;
+      sum += Math.max(pixels[p]!, pixels[p + 1]!, pixels[p + 2]!);
+    }
+    return sum / 10;
+  };
+  let lines = 0;
+  for (const y of ROW_Y) {
+    for (let i = 1; i < COLUMNS; i++) {
+      const x = FIRST_X + i * PITCH;
+      if (brightness(x + 6, y) - brightness(x, y) >= 4) lines++;
+    }
+  }
+  // 手元の録画では、メーターがあれば4割以上、暗転なら2割未満だった。
+  if (lines < ROW_Y.length * (COLUMNS - 1) * 0.3) return null;
   const middle = (x: number, y: number, channel: number) => {
     const values: number[] = [];
     for (let dy = 0; dy < 4; dy++) {
@@ -97,12 +117,15 @@ export class Timeline {
   #sectionStart = 0;
   #startNext = true;
   #written = 0;
+  #last = -1;
 
   add(frame: number, now: Reading | null): void {
+    this.#last = frame;
     if (!now) {
       const last = this.unreadable.at(-1);
       if (last && last[1] === frame - 1) last[1] = frame;
       else this.unreadable.push([frame, frame]);
+      this.#rest(frame);
       // 隠れている間に書かれたマスは分からないので、続きとして数えない。
       this.#previous = null;
       return;
@@ -126,16 +149,27 @@ export class Timeline {
     }
     if (changed.length) {
       let advance = 0;
-      for (const i of changed) {
-        const distance = (i - this.#column + COLUMNS) % COLUMNS;
-        // 書かれた先頭の次には、両方の段に空きのマスが1つ出る。
-        if (distance >= 1 && distance <= 4) advance = Math.max(advance, isEmpty(now, i) ? distance - 1 : distance);
+      const limit = frame - this.#written + 3;
+      // 2周目に入ると前の周がまとめて暗くなり、色の区別が変わる。左端まで進んだことが分かる。
+      const dimmed = changed.filter(i => !isEmpty(now, i) && !isEmpty(before, i)).length > 10;
+      if (dimmed && this.#column >= 0 && COLUMNS - this.#column <= limit) advance = COLUMNS - this.#column;
+      else {
+        let ahead = 0;
+        for (const i of changed) {
+          const distance = (i - this.#column + COLUMNS) % COLUMNS;
+          if (distance < 1 || distance > 4) continue;
+          // 書かれた先頭の次には、両方の段に空きのマスが1つ出る。
+          if (isEmpty(now, i)) ahead = Math.max(ahead, distance - 1);
+          else advance = Math.max(advance, distance);
+        }
+        // 前の周が暗くなった変化と紛れないので、消えたマスがあれば、それで決める。
+        if (ahead) advance = ahead;
+        if (!advance) advance = this.#jump(now, before, changed, limit);
+        // 書かれていないマスも一度に変わったように見えるときは、数え過ぎない。
+        else if (changed.length > 10) advance = 1;
       }
-      if (!advance) advance = this.#jump(now, changed);
-      // 2周目に入ると前の周がまとめて暗くなり、書かれていないマスも変わったように見える。
-      else if (changed.length > 10) advance = 1;
       // メーターは1コマに1マスずつ進む。速すぎる変化は、暗転などをメーターと読み違えたもの。
-      if (advance > frame - this.#written + 3) {
+      if (advance > limit) {
         this.#begin(now, frame);
         return;
       }
@@ -146,16 +180,33 @@ export class Timeline {
   }
 
   /** 両者が動ける間に進んだ空きのマスは変化が見えない。次の変化までが空きなら、その分を進める。 */
-  #jump(now: Reading, changed: number[]): number {
-    for (let distance = 5; distance < COLUMNS - 5; distance++) {
+  #jump(now: Reading, before: Reading, changed: number[], limit: number): number {
+    // 書いたマスがまだなければ、直前のマスの読み直しと紛れないので、1周分まで調べる。
+    const fresh = this.cells.length === this.#sectionStart;
+    for (let distance = 5; distance <= COLUMNS; distance++) {
       const i = (this.#column + distance) % COLUMNS;
-      if (isEmpty(now, i)) continue;
-      return changed.includes(i) ? distance : 0;
+      if (isEmpty(now, i)) {
+        // 前の周のマスが消えたら、その手前まで空きが書かれている。
+        if (!isEmpty(before, i) && distance - 1 <= limit) return distance - 1;
+        continue;
+      }
+      return changed.includes(i) && (distance < COLUMNS - 5 || (fresh && isEmpty(before, i))) ? distance : 0;
     }
     return 0;
   }
 
+  /** 飛びの後に誰も動かないまま区切りになると、着地した後の空きが見えない。しばらく変化がなければ、空きを1つ足す。 */
+  #rest(frame: number): void {
+    const last = this.cells.at(-1);
+    if (!last || this.cells.length === this.#sectionStart || frame - this.#written < REST) return;
+    // 必殺技などの演出でも長く止まる。そのときは、どちらかが攻撃か行動不能の途中になる。
+    if (![last.p1, last.p2].every(state => state === 'air' || state === 'free')) return;
+    this.cells.push({ frame: this.#written + 1, p1: 'free', p2: 'free', start: false });
+    this.#sectionStart = this.cells.length;
+  }
+
   #begin(now: Reading, frame: number): void {
+    this.#rest(frame);
     this.#written = frame;
     this.#startNext = true;
     this.#sectionStart = this.cells.length;
@@ -189,6 +240,7 @@ export class Timeline {
 
   /** 区切りごとに分ける。数字が重なって読めないマスは、その区間の値で補う。 */
   sections(): Cell[][] {
+    this.#rest(this.#last + 1);
     const sections: Cell[][] = [];
     for (const cell of this.cells) {
       if (cell.start) sections.push([]);
@@ -199,7 +251,10 @@ export class Timeline {
         for (const run of runs(section, player)) {
           // 数字は最大3マスに重なる。長い白は別の状態なので補わない。
           if (run.state !== 'unknown' || run.to - run.from > 3 || run.from === 0) continue;
-          for (let i = run.from; i < run.to; i++) section[i]![player] = section[run.from - 1]![player];
+          const previous = section[run.from - 1]![player];
+          // 持続の直前の白は、無敵のある技の発生なので残す。
+          if (section[run.to]?.[player] === 'active' && !['startup', 'active', 'air'].includes(previous)) continue;
+          for (let i = run.from; i < run.to; i++) section[i]![player] = previous;
         }
         // 圧縮や数字の縁による短い読み違いを、前後のつながりから直す。空きと持続は、実際に1マスだけのことがある。
         const list = runs(section, player);
@@ -249,6 +304,9 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
     const ownAttacks = attacks(own);
     const otherAttacks = attacks(other);
     const time = (i: number) => Math.round(cells[Math.min(i, cells.length - 1)]!.frame / FPS * 100) / 100;
+    // 両者が動けるマスは後からまとめて分かるので、状態の終わりは、その最後のマスから決める。
+    const ended = (run: Run) => Math.round(Math.min(cells[Math.min(run.to, cells.length - 1)]!.frame,
+      cells[run.to - 1]!.frame + 1) / FPS * 100) / 100;
     const stunned = (list: Run[], from: number, to: number) =>
       list.some(run => run.state === 'stun' && run.from >= from && run.from <= to);
 
@@ -262,13 +320,16 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
       if (advantage < 4) continue;
       const attack = ownAttacks.find(a => a.from >= run.to && a.from <= end + 10);
       const pressed = own.find(r => r.from >= run.to && r.from <= end + 10 && r.state !== 'free');
-      const unknown = pressed && ['unknown', 'other'].includes(pressed.state) ? ['wait', 'startup'] : [];
+      const unknown = pressed && pressed.from !== attack?.from && ['unknown', 'other'].includes(pressed.state) ? ['wait', 'startup'] : [];
       // メーターが先に止まると、相手の硬直がどこまで続いたか分からない。
-      const cut = end >= cells.length;
+      // 硬直の次が読めない場合も同じ。ただし、持続に続く白は無敵のある技の発生なので、硬直は終わっている。
+      const next = other.findIndex(r => r.from === end);
+      const cut = end >= cells.length
+        || (['unknown', 'other'].includes(other[next]?.state ?? '') && other[next + 1]?.state !== 'active');
       if (cut) unknown.push('advantage');
       const wait = attack ? attack.from - run.to : null;
       const late = attack && !cut ? wait! + attack.startup - advantage : null;
-      found.push({ time: time(run.to), kind: 'punish',
+      found.push({ time: ended(run), kind: 'punish',
         result: unknown.length ? 'unknown' : !attack ? 'none' : late! > 0 ? 'late' : 'in-time',
         advantage: cut ? null : advantage, wait, startup: attack?.startup ?? null,
         late: late !== null && late > 0 ? late : null, unknown });
@@ -279,14 +340,18 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
       // 空中の攻撃は、水色の後に発生と持続として続く。
       let end = run.to;
       for (const r of other) if (r.from === end && (r.state === 'startup' || r.state === 'active')) end = r.to;
-      const tries = ownAttacks.filter(a => a.active >= run.from && a.active <= end);
+      const tries = ownAttacks.filter(a => a.active >= run.from && a.active < end);
       const attack = tries.find(a => stunned(other, a.active, a.end + 1)) ?? tries.at(-1);
       // 本人も空中か行動不能なら、対空を選べる場面ではない。
       const ready = cells.slice(run.from, run.to).filter(cell => cell[player === 1 ? 'p1' : 'p2'] === 'free').length;
       if (!attack && ready < 10) continue;
-      found.push({ time: time(attack ? attack.active : run.to), kind: 'antiair',
-        result: !attack ? 'none' : stunned(other, attack.active, attack.end + 1) ? 'hit' : 'no-hit',
-        startup: attack?.startup ?? null, selfStun: stunned(own, run.from, end + 3), unknown: [] });
+      const hit = attack && stunned(other, attack.active, attack.end + 1);
+      // 飛びの途中で見えなくなると、その後に対空が出たか分からない。
+      const cut = !hit && end >= cells.length;
+      found.push({ time: attack ? time(attack.active) : ended(run), kind: 'antiair',
+        result: hit ? 'hit' : cut ? 'unknown' : attack ? 'no-hit' : 'none',
+        startup: attack?.startup ?? null, selfStun: stunned(own, run.from, end + 3),
+        unknown: cut ? ['result'] : [] });
     }
 
     for (const [result, down, attackers, risers] of [
@@ -301,7 +366,7 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
         // 攻撃の硬直に反撃された場面も含めるため、起き上がった側の硬直が終わるまでを見る。
         const recovery = riser && (down === own ? own : other).find(r => r.from === riser.end && r.state === 'recovery');
         const last = Math.max(attack?.end ?? 0, recovery?.to ?? riser?.end ?? 0) + 3;
-        found.push({ time: time(run.to), kind: 'wakeup', result,
+        found.push({ time: ended(run), kind: 'wakeup', result,
           attackStart: attack ? attack.active - run.to : null, attackEnd: attack ? attack.end - run.to : null,
           wait: riser ? riser.from - run.to : null, startup: riser?.startup ?? null,
           selfStun: stunned(own, run.to, last), unknown: [] });
@@ -310,6 +375,17 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
   }
   return found.sort((a, b) => a.time - b.time)
     .map((scene, i) => ({ id: 's' + String(i + 1).padStart(2, '0'), ...scene }));
+}
+
+/** 読めなかったコマを秒にする。短くても場面の途中なら見落とすので省かず、近いものをまとめる。 */
+export function gaps(unreadable: [number, number][]): [number, number][] {
+  const merged: [number, number][] = [];
+  for (const [from, to] of unreadable) {
+    const last = merged.at(-1);
+    if (last && from - last[1] <= FPS / 2) last[1] = to;
+    else merged.push([from, to]);
+  }
+  return merged.map(([from, to]) => [Math.floor(from / FPS * 10) / 10, Math.ceil((to + 1) / FPS * 10) / 10]);
 }
 
 /** 導入の直後は PATH に反映されないので、WinGet のリンクの場所も探す。 */
@@ -429,12 +505,10 @@ async function main(args: string[]): Promise<object> {
   if (hidden === frames || !timeline.cells.length) {
     throw new VideoError('meter-not-found', 'フレームメーターが見つかりません。');
   }
-  const round = (frame: number) => Math.round(frame / FPS * 10) / 10;
   return {
     video: info,
     coverage: { read: Math.round((1 - hidden / frames) * 1000) / 1000,
-      // 一瞬の乱れは省き、見ていない範囲として伝えるべき長さだけを返す。
-      unreadable: timeline.unreadable.filter(([a, b]) => b - a >= FPS / 2).map(([a, b]) => [round(a), round(b + 1)]) },
+      unreadable: gaps(timeline.unreadable) },
     scenes: findScenes(timeline.sections(), Number(values.player) as 1 | 2),
   };
 }

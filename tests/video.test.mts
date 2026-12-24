@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { Timeline, classify, findScenes, findTool, readMeter, type State } from '../skills/sf6-coach/scripts/analyze-video.mts';
+import { Timeline, classify, findScenes, findTool, gaps, readMeter, type State } from '../skills/sf6-coach/scripts/analyze-video.mts';
 import { run as saveVideo } from '../skills/sf6-coach/scripts/save-video.mts';
 
 const { project, temporaryHome } = createRequire(import.meta.url)('./helpers.js') as
@@ -109,7 +109,45 @@ test('メーターが最初に戻るか隠れたら、区切りをまたいで�
   assert.deepEqual(timeline.unreadable, [[100, 101]]);
 });
 
+test('両者が動けるまま75コマ以上たった後の、最初の行動を失わない', () => {
+  for (const free of [74, 75, 76, 79, 80]) {
+    const timeline = play(`.${free} G4 R3 B8 .2`, `.${free} .17`);
+    const own = states(timeline, 'p1');
+    assert.match(own, /GGGGRRRBBBBBBBB/, `${free}コマ`);
+    assert.equal(timeline.cells.filter(cell => cell.p1 !== 'free').length, 15, `${free}コマ`);
+  }
+});
+
+test('両者が動けるまま2周目に入っても、前の周の記録を変えない', () => {
+  // 空中の水色は、前の周が暗くなると発生の色に見える。最初の空きの有無で、暗くなる前に消えるマスが変わる。
+  for (const lead of ['', '.5 ']) {
+    for (const free of [30, 71]) {
+      const timeline = play(`${lead}Y20 .33 .${free} G4 R3 B8`, `${lead}C20 R3 B30 .${free} .15`);
+      assert.match(states(timeline, 'p1'), /Y{20}\.+GGGGRRRB{8}/, `${lead}${free}`);
+      assert.match(states(timeline, 'p2'), /C{20}RRRB{30}\.+/, `${lead}${free}`);
+      const [punish] = findScenes(timeline.sections(), 1).filter(s => s.kind === 'punish');
+      assert.deepEqual([punish?.result, punish?.advantage], ['none', 33], `${lead}${free}`);
+    }
+  }
+});
+
+test('前の周が暗くなった変化を、新しく書かれたマスと数えない', () => {
+  const timeline = play('C5 .84', '.77 ?8 R4');
+  assert.equal(timeline.cells.length, 89);
+  assert.match(states(timeline, 'p2'), /\?{8}RRRR$/);
+});
+
+test('誰も動かなかった飛びの時刻は、着地の時とする', () => {
+  const [scene] = findScenes(play('.60 G4 R3 B8', 'C30 .30 .15').sections(), 1);
+  assert.deepEqual([scene?.kind, scene?.result, scene?.time], ['antiair', 'none', 0.52]);
+});
+
 test('メーターがない画面は読まない', () => {
+  // 暗転や暗い背景は、枠だけでなくマスの区切りがないことで見分ける。
+  const dark = new Uint8Array(WIDTH * HEIGHT * 3).fill(12);
+  assert.equal(readMeter(dark), null);
+  for (let y = 38; y < 64; y++) for (let x = 10; x < 23; x++) dark.set([0, 184, 151], (y * WIDTH + x) * 3);
+  assert.equal(readMeter(dark), null);
   assert.equal(readMeter(new Uint8Array(WIDTH * HEIGHT * 3).fill(130)), null);
 });
 
@@ -130,11 +168,23 @@ test('確定反撃の遅れ、成功、出さなかった場面を分ける', ()
     { result: 'in-time', advantage: 13, wait: 6, startup: 7, late: null });
   assert.deepEqual(pick(scene('Y20 .36 G4', 'R8 B25 .27')),
     { result: 'none', advantage: 13, wait: null, startup: null, late: null });
+  // 無敵のある技は、発生が白く表示される。
+  assert.deepEqual(pick(scene('Y20 .2 ?2 R3 B13', 'R5 B23 .12')),
+    { result: 'in-time', advantage: 8, wait: 2, startup: 3, late: null });
   // 相手の硬直の途中で読めなくなったら、有利フレームを推測しない。
   const cut = scene('Y20 .10', 'R8 B22');
   assert.equal(cut.result, 'unknown');
   assert.equal(cut.advantage, null);
   assert.deepEqual(cut.unknown, ['advantage']);
+  const hidden = scene('Y20 .2 G6 R1 B9', 'R5 B21 ?4 .8');
+  assert.deepEqual([hidden.result, hidden.advantage, hidden.late, hidden.unknown], ['unknown', null, null, ['advantage']]);
+  // 硬直の後の白が持続に続けば、無敵のある技なので、硬直の終わりは分かる。
+  assert.equal(scene('Y20 .2 G6 R1 B9', 'R5 B21 ?4 R3 B5').advantage, 6);
+});
+
+test('読めなかった短い区間も、まとめて伝える', () => {
+  assert.deepEqual(gaps([[60, 60], [80, 82], [300, 420]]), [[1, 1.4], [5, 7.1]]);
+  assert.deepEqual(gaps([]), []);
 });
 
 test('対空と起き上がりの候補を出す', () => {
@@ -145,6 +195,17 @@ test('対空と起き上がりの候補を出す', () => {
     [['antiair', 'no-hit', true]]);
   assert.deepEqual(of('.36 Y20 .2', 'C28 G7 R3 B20').map(s => [s.kind, s.result, s.selfStun]),
     [['antiair', 'none', true]]);
+  // 着地した後に持続が始まる攻撃は、対空に数えない。
+  assert.deepEqual(of('.18 G6 R3 B12', 'C24 .15').map(s => [s.kind, s.result]), [['antiair', 'none']]);
+  assert.deepEqual(of('.17 G6 R3 B13', 'C24 .15').map(s => [s.kind, s.result]), [['antiair', 'no-hit']]);
+  // 飛びの途中で見えなくなれば、出さなかったとは言えない。着地した後の空きは、止まった時間で分かる。
+  const jump = (still: number) => {
+    const timeline = play('.21', 'C21', (_, i, show) => { for (let k = 0; i === 20 && k < still; k++) show(); });
+    timeline.add(22 + still, null);
+    return findScenes(timeline.sections(), 1).map(s => [s.kind, s.result, s.unknown]);
+  };
+  assert.deepEqual(jump(0), [['antiair', 'unknown', ['result']]]);
+  assert.deepEqual(jump(40), [['antiair', 'none', []]]);
   // 本人が行動不能の間のジャンプは、対空の候補にしない。
   assert.deepEqual(of('Y58 .1', 'C28 G7 R3 B20 .1').filter(s => s.kind === 'antiair'), []);
   const [okizeme] = of('.50 G6 R3 B20', 'Y60 G6 R3 B10').filter(s => s.kind === 'wakeup');
@@ -223,6 +284,17 @@ test('Git の対象なら何もコピーせず、設定も変えない', t => {
   assert.deepEqual([save()['code'], save()['error']], [1, 'not-ignored']);
   assert.equal(fs.existsSync(path.join(vault, '動画')), false);
   assert.equal(fs.readFileSync(path.join(vault, '.gitignore'), 'utf8'), '/.trash/\n');
+});
+
+test('一部の動画だけが Git の対象から外れていれば、コピーしない', t => {
+  for (const ignore of ['/動画/2026-01-02_ケン.mp4\n', '*.mp4\n/動画/sf6-teacher-check\n', '/動画/*\n!/動画/2026-01-02_ケン_2.mp4\n']) {
+    const { home, vault, save } = vaultWith(t, ignore);
+    save();
+    const another = path.join(home, '録画 3.mp4');
+    fs.writeFileSync(another, 'match-2');
+    assert.equal(save(another)['error'], 'not-ignored');
+    assert.equal(fs.existsSync(path.join(vault, '動画', '2026-01-02_ケン_2.mp4')), false);
+  }
 });
 
 test('上限を超えたら古い順に示し、何も消さない', t => {

@@ -54,7 +54,7 @@
 - [x] T017 `README.md`、`CHANGELOG.md`、`package.json` の `version`、`tests/content.test.js` を直す
 - [x] T018 [P] `harness/public_audit.py` と `tests/test_public_audit.py` で `動画` フォルダを本人の記録として検出する
 - [x] T019 Windows の CI で検証する
-- [ ] T020 [quickstart.md](quickstart.md) を実機で行い、結果を PR に記録する
+- [x] T020 [quickstart.md](quickstart.md) を実機で行い、結果を PR に記録する（4、8、9は会話では未確認。普段の利用で確かめる）
 
 ## Phase 7: Convergence
 

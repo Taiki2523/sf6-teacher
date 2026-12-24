@@ -1,6 +1,6 @@
 {
   "name": "sf6-skills",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "license": "MIT",
   "private": true,
   "description": "ストリートファイター6の育成保管庫（Obsidian）で使う、ClaudeとCodex向けのスキル",
