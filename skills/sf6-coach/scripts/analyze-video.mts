@@ -15,6 +15,8 @@ const ROW_Y = [42, 83] as const;
 const BORDER_Y = [37, 65, 76, 104] as const;
 const FPS = 60;
 const MAX_SHOTS = 12;
+// 技が当たったときの一瞬の停止より長い時間。
+const REST = 30;
 
 export type State = 'startup' | 'active' | 'recovery' | 'stun' | 'air' | 'free' | 'other' | 'unknown';
 export type Reading = [State[], State[]];
@@ -115,12 +117,15 @@ export class Timeline {
   #sectionStart = 0;
   #startNext = true;
   #written = 0;
+  #last = -1;
 
   add(frame: number, now: Reading | null): void {
+    this.#last = frame;
     if (!now) {
       const last = this.unreadable.at(-1);
       if (last && last[1] === frame - 1) last[1] = frame;
       else this.unreadable.push([frame, frame]);
+      this.#rest(frame);
       // 隠れている間に書かれたマスは分からないので、続きとして数えない。
       this.#previous = null;
       return;
@@ -190,7 +195,18 @@ export class Timeline {
     return 0;
   }
 
+  /** 飛びの後に誰も動かないまま区切りになると、着地した後の空きが見えない。しばらく変化がなければ、空きを1つ足す。 */
+  #rest(frame: number): void {
+    const last = this.cells.at(-1);
+    if (!last || this.cells.length === this.#sectionStart || frame - this.#written < REST) return;
+    // 必殺技などの演出でも長く止まる。そのときは、どちらかが攻撃か行動不能の途中になる。
+    if (![last.p1, last.p2].every(state => state === 'air' || state === 'free')) return;
+    this.cells.push({ frame: this.#written + 1, p1: 'free', p2: 'free', start: false });
+    this.#sectionStart = this.cells.length;
+  }
+
   #begin(now: Reading, frame: number): void {
+    this.#rest(frame);
     this.#written = frame;
     this.#startNext = true;
     this.#sectionStart = this.cells.length;
@@ -224,6 +240,7 @@ export class Timeline {
 
   /** 区切りごとに分ける。数字が重なって読めないマスは、その区間の値で補う。 */
   sections(): Cell[][] {
+    this.#rest(this.#last + 1);
     const sections: Cell[][] = [];
     for (const cell of this.cells) {
       if (cell.start) sections.push([]);
@@ -305,7 +322,10 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
       const pressed = own.find(r => r.from >= run.to && r.from <= end + 10 && r.state !== 'free');
       const unknown = pressed && pressed.from !== attack?.from && ['unknown', 'other'].includes(pressed.state) ? ['wait', 'startup'] : [];
       // メーターが先に止まると、相手の硬直がどこまで続いたか分からない。
-      const cut = end >= cells.length;
+      // 硬直の次が読めない場合も同じ。ただし、持続に続く白は無敵のある技の発生なので、硬直は終わっている。
+      const next = other.findIndex(r => r.from === end);
+      const cut = end >= cells.length
+        || (['unknown', 'other'].includes(other[next]?.state ?? '') && other[next + 1]?.state !== 'active');
       if (cut) unknown.push('advantage');
       const wait = attack ? attack.from - run.to : null;
       const late = attack && !cut ? wait! + attack.startup - advantage : null;
@@ -320,14 +340,18 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
       // 空中の攻撃は、水色の後に発生と持続として続く。
       let end = run.to;
       for (const r of other) if (r.from === end && (r.state === 'startup' || r.state === 'active')) end = r.to;
-      const tries = ownAttacks.filter(a => a.active >= run.from && a.active <= end);
+      const tries = ownAttacks.filter(a => a.active >= run.from && a.active < end);
       const attack = tries.find(a => stunned(other, a.active, a.end + 1)) ?? tries.at(-1);
       // 本人も空中か行動不能なら、対空を選べる場面ではない。
       const ready = cells.slice(run.from, run.to).filter(cell => cell[player === 1 ? 'p1' : 'p2'] === 'free').length;
       if (!attack && ready < 10) continue;
+      const hit = attack && stunned(other, attack.active, attack.end + 1);
+      // 飛びの途中で見えなくなると、その後に対空が出たか分からない。
+      const cut = !hit && end >= cells.length;
       found.push({ time: attack ? time(attack.active) : ended(run), kind: 'antiair',
-        result: !attack ? 'none' : stunned(other, attack.active, attack.end + 1) ? 'hit' : 'no-hit',
-        startup: attack?.startup ?? null, selfStun: stunned(own, run.from, end + 3), unknown: [] });
+        result: hit ? 'hit' : cut ? 'unknown' : attack ? 'no-hit' : 'none',
+        startup: attack?.startup ?? null, selfStun: stunned(own, run.from, end + 3),
+        unknown: cut ? ['result'] : [] });
     }
 
     for (const [result, down, attackers, risers] of [

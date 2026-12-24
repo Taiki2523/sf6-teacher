@@ -176,6 +176,10 @@ test('確定反撃の遅れ、成功、出さなかった場面を分ける', ()
   assert.equal(cut.result, 'unknown');
   assert.equal(cut.advantage, null);
   assert.deepEqual(cut.unknown, ['advantage']);
+  const hidden = scene('Y20 .2 G6 R1 B9', 'R5 B21 ?4 .8');
+  assert.deepEqual([hidden.result, hidden.advantage, hidden.late, hidden.unknown], ['unknown', null, null, ['advantage']]);
+  // 硬直の後の白が持続に続けば、無敵のある技なので、硬直の終わりは分かる。
+  assert.equal(scene('Y20 .2 G6 R1 B9', 'R5 B21 ?4 R3 B5').advantage, 6);
 });
 
 test('読めなかった短い区間も、まとめて伝える', () => {
@@ -191,6 +195,17 @@ test('対空と起き上がりの候補を出す', () => {
     [['antiair', 'no-hit', true]]);
   assert.deepEqual(of('.36 Y20 .2', 'C28 G7 R3 B20').map(s => [s.kind, s.result, s.selfStun]),
     [['antiair', 'none', true]]);
+  // 着地した後に持続が始まる攻撃は、対空に数えない。
+  assert.deepEqual(of('.18 G6 R3 B12', 'C24 .15').map(s => [s.kind, s.result]), [['antiair', 'none']]);
+  assert.deepEqual(of('.17 G6 R3 B13', 'C24 .15').map(s => [s.kind, s.result]), [['antiair', 'no-hit']]);
+  // 飛びの途中で見えなくなれば、出さなかったとは言えない。着地した後の空きは、止まった時間で分かる。
+  const jump = (still: number) => {
+    const timeline = play('.21', 'C21', (_, i, show) => { for (let k = 0; i === 20 && k < still; k++) show(); });
+    timeline.add(22 + still, null);
+    return findScenes(timeline.sections(), 1).map(s => [s.kind, s.result, s.unknown]);
+  };
+  assert.deepEqual(jump(0), [['antiair', 'unknown', ['result']]]);
+  assert.deepEqual(jump(40), [['antiair', 'none', []]]);
   // 本人が行動不能の間のジャンプは、対空の候補にしない。
   assert.deepEqual(of('Y58 .1', 'C28 G7 R3 B20 .1').filter(s => s.kind === 'antiair'), []);
   const [okizeme] = of('.50 G6 R3 B20', 'Y60 G6 R3 B10').filter(s => s.kind === 'wakeup');
