@@ -7,7 +7,7 @@ const { project, temporaryHome, install, copy } = require('./helpers');
 const { version } = require('../package.json');
 
 const destinations = home => ['.claude', '.agents'].flatMap(root =>
-  ['sf6-coach', 'sf6-setup', 'sf6-task'].map(name => join(home, root, 'skills', name)));
+  ['sf6-coach', 'sf6-setup', 'sf6-task', 'sf6-video'].map(name => join(home, root, 'skills', name)));
 const marker = dir => join(dir, '.sf6-skills.json');
 const read = file => fs.readFileSync(file, 'utf8');
 

@@ -72,18 +72,35 @@ test('左右別の記録の決まりを、提案・記録・成長評価から�
   assert.ok(read(path.join(dir, 'references/成長評価.md')).includes('[左右別の記録](左右別の記録.md)'));
 });
 
-test('動画の評価を入口から案内し、推定と本人の報告を分ける', () => {
-  const dir = path.join(project, 'skills/sf6-coach');
-  assert.ok(read(path.join(dir, 'SKILL.md')).includes('[動画の評価](references/動画の評価.md)'));
-  const guide = read(path.join(dir, 'references/動画の評価.md'));
-  for (const [, script] of guide.matchAll(/scripts\/([\w-]+\.mts)/g)) {
-    assert.ok(fs.statSync(path.join(dir, 'scripts', script)).isFile(), script);
+test('動画の評価を専用のスキルに案内し、推定と本人の報告を分ける', () => {
+  const dir = path.join(project, 'skills/sf6-video');
+  assert.ok(read('skills/sf6-coach/SKILL.md').includes('[sf6-video](../sf6-video/SKILL.md)'));
+  const entry = read(path.join(dir, 'SKILL.md'));
+  const guides = ['判定の基準', '結果の反映'].map(name => {
+    assert.ok(entry.includes('](references/' + name + '.md)'), name);
+    return read(path.join(dir, 'references', name + '.md'));
+  });
+  for (const text of [entry, ...guides]) {
+    for (const [, target] of text.matchAll(/\]\(([^)\s]+\.md)\)/g)) {
+      const base = text === entry ? dir : path.join(dir, 'references');
+      assert.ok(fs.statSync(path.resolve(base, target)).isFile(), target);
+    }
   }
-  const code = read(path.join(dir, 'scripts/analyze-video.mts')) + read(path.join(dir, 'scripts/save-video.mts'));
-  for (const name of ['ffmpeg-not-found', 'meter-not-found', 'unsupported-video', 'not-ignored', 'git-failed', 'no-space']) {
+  const guide = [entry, ...guides].join('\n');
+  const scripts = [...guide.matchAll(/scripts\/([\w-]+\.mts)/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(scripts)].sort(), ['analyze-video.mts', 'save-video.mts']);
+  const code = scripts.map(script => read(path.join(dir, 'scripts', script))).join('\n');
+  for (const name of ['ffmpeg-not-found', 'meter-not-found', 'unsupported-video', 'not-ignored', 'git-failed',
+    'no-space', 'clip-failed']) {
     assert.ok(guide.includes('`' + name + '`') && code.includes("'" + name + "'"), name);
   }
-  assert.match(read(path.join(dir, 'references/成長評価.md')), /動画からの推定/);
+  // 直す点の項目を、反映先の案とともに必ず返す。
+  const fix = entry.split('## 直す点')[1].split('\n## ')[0];
+  for (const item of ['場面', '原因の仮説', '改善策', '練習方法', '確認方法']) assert.ok(fix.includes('- ' + item + '：'), item);
+  assert.ok(entry.includes('## 反映先の案'));
+  // Obsidian は時刻を指定したリンクの途中から再生できない。
+  assert.doesNotMatch(guide, /\.mp4#t=/);
+  assert.match(read('skills/sf6-coach/references/成長評価.md'), /動画からの推定/);
   assert.ok(read('skills/sf6-setup/assets/vault/_gitignore').split('\n').includes('/動画/'));
 });
 

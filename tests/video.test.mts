@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { Timeline, classify, findScenes, findTool, gaps, readMeter, type State } from '../skills/sf6-coach/scripts/analyze-video.mts';
-import { run as saveVideo } from '../skills/sf6-coach/scripts/save-video.mts';
+import { Timeline, classify, findDamage, findPokes, findScenes, findTool, gaps, readLife, readMeter,
+  type Life, type State } from '../skills/sf6-video/scripts/analyze-video.mts';
+import { run as saveVideo } from '../skills/sf6-video/scripts/save-video.mts';
 
 const { project, temporaryHome } = createRequire(import.meta.url)('./helpers.js') as
   { project: string; temporaryHome: (t: TestContext) => string };
-const analyze = path.join(project, 'skills/sf6-coach/scripts/analyze-video.mts');
+const analyze = path.join(project, 'skills/sf6-video/scripts/analyze-video.mts');
 
 const WIDTH = 1220;
 const HEIGHT = 140;
@@ -236,6 +237,64 @@ test('対空と起き上がりの候補を出す', () => {
   assert.deepEqual(wakeup('Y50 .4 G6 R3 B18 .16', '.97'), [['self', 4, 7, false]]);
 });
 
+test('体力バーの長さを読み、減った分の色、隠れた部分、似た色の背景に惑わされない', () => {
+  // 左は中央から外へ、赤が暗くなる。右は青。
+  const bar = (p1: number, p2: number) => {
+    const pixels = new Uint8Array(1220 * 3).fill(90);
+    const paint = (player: number, i: number, color: number[]) => pixels.set(color, (player ? 610 + i : 609 - i) * 3);
+    for (let i = 0; i < 610; i++) {
+      const u = i / 610;
+      if (i < 605 * p1 / 100) paint(0, i, [213 - 79 * u, Math.max(9, 52 - 160 * u), 104 - 80 * Math.min(u, 0.6)].map(Math.round));
+      if (i < 605 * p2 / 100) paint(1, i, [15, 104 - 45 * u, 181 - 38 * u].map(Math.round));
+    }
+    return { pixels, paint };
+  };
+  const near = (life: Life, expected: Life) => life.forEach((value, i) => {
+    if (expected[i] === null) assert.equal(value, null);
+    else assert.ok(value !== null && Math.abs(value - expected[i]!) <= 2, `${life} ${expected}`);
+  });
+  near(readLife(bar(70, 60).pixels), [70, 60]);
+  const yellow = bar(0, 60);
+  for (let i = 0; i < 121; i++) yellow.paint(0, i, [250, 240, 120]);
+  for (let i = 121; i < 300; i++) yellow.paint(0, i, [136, 121, 38]);
+  near(readLife(yellow.pixels), [20, 60]);
+  const hidden = bar(70, 60);
+  for (let i = 100; i < 250; i++) hidden.paint(1, i, [120, 90, 70]);
+  for (let i = 480; i < 600; i++) hidden.paint(0, i, [105, 13, 19]);
+  near(readLife(hidden.pixels), [70, 60]);
+  near(readLife(bar(0, 0).pixels), [null, null]);
+});
+
+test('体力が減った場面をまとめ、隠れた一瞬とラウンドの切り替わりを数えない', () => {
+  const life: Life[] = [];
+  const add = (count: number, p1: number | null, p2: number | null) => { for (let i = 0; i < count; i++) life.push([p1, p2]); };
+  add(200, 100, 100);
+  add(30, 92, 100); // 200コマ目から、続けて2回減る
+  add(150, 85, 100);
+  add(40, 85, 30); // 飛んだキャラが隠した一瞬
+  add(20, null, null);
+  add(200, 85, 100);
+  add(200, null, 100); // 残りがなくなり、バーが消える
+  add(200, 100, 100); // 次のラウンド
+  add(200, 100, 80);
+  assert.deepEqual(findDamage(life, 1).map(({ time, player, lost, left }) => [time, player, lost, left]), [
+    [3.33, 'self', 15, 85], [10.67, 'self', 85, 0], [17.33, 'opponent', 20, 80],
+  ]);
+  assert.equal(findDamage(life, 2, 60)[0]!.player, 'opponent');
+  assert.equal(findDamage(life, 2, 60)[0]!.time, 4.33);
+});
+
+test('地上の技を、触れた、空振り、反撃されたに分ける', () => {
+  const pokes = (p1: string, p2: string) => findPokes(play(p1, p2).sections(), 1)
+    .map(({ player, startup, result }) => [player, startup, result]);
+  assert.deepEqual(pokes('.2 G6 R3 B15 .4', '.8 Y18 .4'), [['self', 7, 'touch']]);
+  assert.deepEqual(pokes('.2 G6 R3 B15 .4', '.30'), [['self', 7, 'whiff']]);
+  assert.deepEqual(pokes('.2 G6 R3 B8 Y20 .3', '.10 G5 R3 B20 .4'), [['self', 7, 'punished'], ['opponent', 6, 'touch']]);
+  // 起き上がりの途中や空中の相手への技と、連続技の途中は、地上戦に数えない。
+  assert.deepEqual(pokes('.2 G6 R3 B15 .4', 'Y12 .18'), []);
+  assert.deepEqual(pokes('.2 G6 R3 B15 .4', 'C30'), []);
+});
+
 test('ffmpeg を PATH と WinGet のリンクから探し、作業フォルダからは探さない', t => {
   const home = temporaryHome(t);
   const file = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
@@ -327,6 +386,16 @@ test('上限を超えたら古い順に示し、何も消さない', t => {
   assert.deepEqual(result['oldest'].map((file: { name: string }) => file.name),
     ['2025-11-01_ルーク.mp4', '2025-12-01_ジュリ.mp4']);
   assert.equal(fs.readdirSync(path.join(vault, '動画')).length, 3);
+});
+
+test('短い動画の時刻の指定が誤っていれば、何もコピーしない', t => {
+  const { vault, video } = vaultWith(t, '/動画/\n');
+  for (const clips of ['', '1,', '-1', 'abc', Array(21).fill('1').join(',')]) {
+    const { code, output } = saveVideo(['--vault', vault, '--video', video, '--date', '2026-01-02', '--opponent', 'ケン',
+      `--clips=${clips}`]);
+    assert.deepEqual([code, (output as { error: string }).error], [1, 'invalid-argument'], clips);
+  }
+  assert.equal(fs.existsSync(path.join(vault, '動画')), false);
 });
 
 test('保管庫、日付、対戦キャラの指定を確かめる', t => {

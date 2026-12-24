@@ -7,14 +7,31 @@ import { parseArgs } from 'node:util';
 
 // 1920x1080 にそろえた画面での、メーターの位置。色の情報が2画素ごとなので、偶数にする。
 const AREA = { x: 350, y: 764, width: 1220, height: 140 };
-const FRAME_BYTES = AREA.width * AREA.height * 3;
+const METER_BYTES = AREA.width * AREA.height * 3;
+// 体力バーの、名前や「YOU」の文字が重ならない高さ。左右を同じ幅にそろえ、メーターの下に並べて一度に読む。
+const LIFE = { y: 92, width: 680, x: [190, 1046], pixels: AREA.width / 2 } as const;
+const LIFE_ROWS = 2;
+const LIFE_HOLD = 90;
+const LIFE_TRIM = 14;
+// 満タンのバーの色。画面の中央から外側への位置ごとに、左右それぞれの rgb。間は直線で補う。
+const LIFE_COLOR: [number, number[], number[]][] = [
+  [0, [213, 52, 104], [44, 112, 183]], [75, [209, 43, 99], [38, 106, 179]], [150, [199, 21, 84], [13, 96, 175]],
+  [225, [188, 19, 79], [15, 91, 172]], [300, [178, 17, 73], [14, 84, 165]], [375, [166, 13, 66], [14, 78, 159]],
+  [450, [153, 9, 59], [17, 70, 152]], [525, [140, 32, 61], [33, 72, 150]], [610, [134, 47, 70], [50, 75, 143]],
+];
+const LIFE_EXPECTED = ([1, 2] as const).map(side => Array.from({ length: LIFE.pixels }, (_, i) => {
+  const next = LIFE_COLOR.findIndex(entry => entry[0] > i);
+  const [from, to] = [LIFE_COLOR[next - 1]!, LIFE_COLOR[next]!];
+  return from[side].map((value, c) => value + (to[side][c]! - value) * (i - from[0]) / (to[0] - from[0]));
+}));
+const FRAME_BYTES = METER_BYTES + AREA.width * LIFE_ROWS * 3;
 const COLUMNS = 80;
 const PITCH = 15;
 const FIRST_X = 9;
 const ROW_Y = [42, 83] as const;
 const BORDER_Y = [37, 65, 76, 104] as const;
 const FPS = 60;
-const MAX_SHOTS = 12;
+const MAX_SHOTS = 20;
 // 技が当たったときの一瞬の停止より長い時間。
 const REST = 30;
 
@@ -38,6 +55,14 @@ export type Scene = {
   attackEnd?: number | null;
   unknown: string[];
 };
+
+/** 左右の体力の残り（%）。 */
+export type Life = [number | null, number | null];
+/** 体力の減り。lost と left は、最大体力に対する割合（%）。 */
+export type Damage = { time: number; end: number; player: 'self' | 'opponent'; lost: number; left: number };
+/** 両者が立ち回っている間に出した地上の技。 */
+export type Poke = { time: number; player: 'self' | 'opponent'; startup: number;
+  result: 'touch' | 'whiff' | 'punished' };
 
 export class VideoError extends Error {
   code: string;
@@ -104,6 +129,75 @@ export function readMeter(pixels: Uint8Array): Reading | null {
     return classify(middle(x, y, 0), middle(x, y, 1), middle(x, y, 2));
   });
   return [row(ROW_Y[0]), row(ROW_Y[1])];
+}
+
+/** 体力バー（左右をつないだ rgb24 の1行）から、残りの割合を読む。バーが見えない側は null。 */
+export function readLife(pixels: Uint8Array): Life {
+  return ([0, 1] as const).map(player => {
+    // i は画面の中央からの位置。バーの色は位置で決まるので、似た色の背景と区別できる。
+    const filled = (i: number) => {
+      const p = (player ? LIFE.pixels + i : LIFE.pixels - 1 - i) * 3;
+      const [r, g, b] = [pixels[p]!, pixels[p + 1]!, pixels[p + 2]!];
+      // 残りが少ないと明るい黄色に変わる。減った直後に残る暗い黄色は、残りに数えない。
+      if (r > 225 && g > 215 && b < 190) return true;
+      const color = LIFE_EXPECTED[player]![i]!;
+      // 残りの端の近くは明るくなり、左は緑、右は赤の値が上がる。
+      return [r, g, b].every((value, c) => value >= color[c]! - 16 && value <= color[c]! + (c === 1 - player ? 46 : 20));
+    };
+    // 減ると外側から消える。飛んだキャラなどが途中を隠すので、続いた部分のうち最も外側を端とする。
+    let end = 0;
+    let length = 0;
+    for (let i = 0; i < LIFE.pixels; i++) {
+      length = filled(i) ? length + 1 : 0;
+      if (length >= 8) end = i + 1;
+    }
+    return end ? Math.min(100, end / (LIFE.pixels - 5) * 100) : null;
+  }) as Life;
+}
+
+/** 体力が減った場面を、続けて減った分をまとめて返す。 */
+export function findDamage(life: Life[], player: 1 | 2, offset = 0): Damage[] {
+  const found: Damage[] = [];
+  for (const side of [0, 1] as const) {
+    const readable = life.flatMap((value, i) => value[side] === null ? [] : [{ frame: i, value: value[side] }]);
+    let level: number | null = null;
+    let current: Damage | null = null;
+    let last = -Infinity;
+    const lose = (frame: number, value: number) => {
+      const time = Math.round((frame + offset) / FPS * 100) / 100;
+      if (!current || frame - last > FPS) {
+        current = { time, end: time, player: side === player - 1 ? 'self' : 'opponent', lost: 0, left: 0 };
+        found.push(current);
+      }
+      current.lost += level! - value;
+      current.left = Math.round(value);
+      current.end = time;
+      level = value;
+      last = frame;
+    };
+    readable.forEach(({ frame }, i) => {
+      // 体力はラウンドの途中で大きくは増えない。隠れて短く見えたのを減ったと読まないよう、この後しばらくの
+      // 大きい方の値を使う。背景を続きと読み違えることもあるので、上の数コマは除く。
+      const window = readable.slice(i, i + LIFE_HOLD).filter(item => item.frame < frame + LIFE_HOLD * 2);
+      const values = window.map(item => item.value).sort((a, b) => b - a);
+      const value = values[Math.min(LIFE_TRIM, values.length - 1)]!;
+      const low = values[Math.floor(values.length * 0.7)]!;
+      if (window.length < LIFE_HOLD / 3) {
+        // 見えたコマが少なければ、判断を後に回す。
+      } else if (level === null || low > level + 1.5) {
+        // ラウンドの切り替わりで増えたら、そこから数え直す。
+        level = low;
+        current = null;
+      } else if (value < level - 1) lose(window[Math.min(LIFE_TRIM, window.length - 1)]!.frame, value);
+      // 残りがなくなるとバーが消える。相手のバーだけが見え続け、次に見えたときに増えていれば、倒されている。
+      const next = readable[i + 1];
+      const until = next?.frame ?? life.length;
+      if (level === null || level < 1 || until - frame < LIFE_HOLD || (next && next.value <= level + 1.5)) return;
+      const other = life.slice(frame + 1, until).filter(value => value[1 - side] !== null).length;
+      if (other >= LIFE_HOLD) lose(frame + 1, 0);
+    });
+  }
+  return found.map(item => ({ ...item, lost: Math.round(item.lost) })).sort((a, b) => a.time - b.time);
 }
 
 const isEmpty = (reading: Reading, i: number) => reading[0][i] === 'free' && reading[1][i] === 'free';
@@ -388,6 +482,29 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
     .map((scene, i) => ({ id: 's' + String(i + 1).padStart(2, '0'), ...scene }));
 }
 
+/** 動ける状態から出した地上の技を、相手がやられ中や空中のときを除いて分ける。 */
+export function findPokes(sections: Cell[][], player: 1 | 2): Poke[] {
+  const found: Poke[] = [];
+  for (const cells of sections) {
+    for (const [mine, theirs, who] of [['p1', 'p2', 1], ['p2', 'p1', 2]] as const) {
+      const list = runs(cells, mine);
+      for (const attack of attacks(list)) {
+        const before = cells[attack.from - 1]?.[mine];
+        if (before && before !== 'free') continue;
+        if (['stun', 'air'].includes(cells[attack.from]![theirs])) continue;
+        const recovery = list.find(run => run.from === attack.end && run.state === 'recovery');
+        const end = recovery?.to ?? attack.end;
+        const touch = cells.slice(attack.active, attack.end + 2).some(cell => cell[theirs] === 'stun');
+        const punished = !touch && cells.slice(attack.from, end + 1).some(cell => cell[mine] === 'stun');
+        found.push({ time: Math.round(cells[attack.active]!.frame / FPS * 100) / 100,
+          player: who === player ? 'self' : 'opponent', startup: attack.startup,
+          result: touch ? 'touch' : punished ? 'punished' : 'whiff' });
+      }
+    }
+  }
+  return found.sort((a, b) => a.time - b.time);
+}
+
 /** 読めなかったコマを秒にする。短くても場面の途中なら見落とすので省かず、近いものをまとめる。 */
 export function gaps(unreadable: [number, number][]): [number, number][] {
   const merged: [number, number][] = [];
@@ -413,7 +530,7 @@ export function findTool(name: 'ffmpeg' | 'ffprobe', env = process.env): string 
 
 type Video = { seconds: number; width: number; height: number; fps: number };
 
-function probe(video: string): Video {
+export function probe(video: string): Video {
   const result = spawnSync(findTool('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
     'stream=width,height,avg_frame_rate:format=duration', '-of', 'json', video], { encoding: 'utf8' });
   let data: any;
@@ -430,10 +547,14 @@ function probe(video: string): Video {
   return info;
 }
 
-async function readTimeline(video: string, from: number, to: number): Promise<{ timeline: Timeline; frames: number }> {
+async function readTimeline(video: string, from: number, to: number): Promise<{ timeline: Timeline; life: Life[]; frames: number }> {
   const child = spawn(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-ss', String(from), '-i', video,
-    '-t', String(to - from), '-an', '-vf',
-    `fps=${FPS},scale=1920:1080,format=yuv420p,crop=${AREA.width}:${AREA.height}:${AREA.x}:${AREA.y}`,
+    '-t', String(to - from), '-an', '-filter_complex',
+    `[0:v]fps=${FPS},scale=1920:1080,format=yuv420p,split=3[m][a][b];`
+    + `[m]crop=${AREA.width}:${AREA.height}:${AREA.x}:${AREA.y}[meter];`
+    + LIFE.x.map((x, i) => `[${'ab'[i]}]crop=${LIFE.width}:${LIFE_ROWS}:${x}:${LIFE.y},`
+      + `scale=${LIFE.pixels}:${LIFE_ROWS}:flags=neighbor[life${i}];`).join('')
+    + '[life0][life1]hstack[life];[meter][life]vstack',
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   child.stderr.setEncoding('utf8').on('data', (text: string) => { errors = (errors + text).slice(-2000); });
@@ -444,6 +565,7 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
   closed.catch(() => {});
   const timeline = new Timeline();
   const offset = Math.round(from * FPS);
+  const life: Life[] = [];
   const buffer = Buffer.alloc(FRAME_BYTES);
   let filled = 0;
   let frames = 0;
@@ -455,11 +577,12 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
       i += size;
       if (filled < FRAME_BYTES) continue;
       timeline.add(offset + frames++, readMeter(buffer));
+      life.push(readLife(buffer.subarray(METER_BYTES)));
       filled = 0;
     }
   }
   if (await closed !== 0 || !frames) throw new VideoError('unsupported-video', '動画を読み取れません。' + errors.trim());
-  return { timeline, frames };
+  return { timeline, life, frames };
 }
 
 /** 指定した時刻の前後4コマを、2列2段の1枚にする。 */
@@ -511,16 +634,22 @@ async function main(args: string[]): Promise<object> {
   const from = seconds(values.from, '--from', 0, info.seconds);
   const to = seconds(values.to, '--to', info.seconds, info.seconds);
   if (to <= from) throw new VideoError('invalid-argument', '--to は --from より後にしてください。');
-  const { timeline, frames } = await readTimeline(video, from, to);
+  const { timeline, life, frames } = await readTimeline(video, from, to);
   const hidden = timeline.unreadable.reduce((sum, [a, b]) => sum + b - a + 1, 0);
   if (hidden === frames || !timeline.cells.length) {
     throw new VideoError('meter-not-found', 'フレームメーターが見つかりません。');
   }
+  const player = Number(values.player) as 1 | 2;
+  const sections = timeline.sections();
+  const offset = Math.round(from * FPS);
   return {
     video: info,
     coverage: { read: Math.round((1 - hidden / frames) * 1000) / 1000,
-      unreadable: gaps(timeline.unreadable) },
-    scenes: findScenes(timeline.sections(), Number(values.player) as 1 | 2),
+      unreadable: gaps(timeline.unreadable),
+      unreadableLife: gaps(life.flatMap((value, i) => value[0] !== null || value[1] !== null ? [] : [[i + offset, i + offset] as [number, number]])) },
+    damage: findDamage(life, player, offset),
+    pokes: findPokes(sections, player),
+    scenes: findScenes(sections, player),
   };
 }
 
