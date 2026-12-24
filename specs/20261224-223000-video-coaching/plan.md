@@ -57,6 +57,7 @@ skills/sf6-coach/SKILL.md       # 動画の依頼を sf6-video へ送る
 
 | 項目 | 内容 |
 |---|---|
+| `rounds` | `end`、`winner`（`self` か `opponent`）。体力がなくなって終わったラウンドだけ |
 | `damage` | `time`、`player`（`self` か `opponent`）、`lost`（最大体力に対する%）、`left`（残り%）。続けて減った分は1件にまとめる |
 | `pokes` | `time`、`player`、`startup`、`result`（`touch`、`whiff`、`punished`） |
 | `neutral` | 連続技とダウンを除いた立ち回りの区間（始まりと終わりの秒） |

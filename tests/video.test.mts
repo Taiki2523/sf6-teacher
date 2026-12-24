@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { Timeline, classify, findDamage, findNeutral, findPokes, findScenes, findTool, gaps, readLife, readMeter, splitWalk,
+import { Timeline, classify, findDamage, findNeutral, findPokes, findRounds, findScenes, format, findTool, gaps, readLife, readMeter, splitWalk,
   type Life, type State } from '../skills/sf6-video/scripts/analyze-video.mts';
 import { run as saveVideo } from '../skills/sf6-video/scripts/save-video.mts';
 
@@ -263,6 +263,16 @@ test('体力バーの長さを読み、減った分の色、隠れた部分、�
   for (let i = 480; i < 600; i++) hidden.paint(0, i, [105, 13, 19]);
   near(readLife(hidden.pixels), [70, 60]);
   near(readLife(bar(0, 0).pixels), [null, null]);
+  // 残りわずかで白く光るバーは読み、白い背景は読まない。
+  const thin = bar(0, 60);
+  for (let i = 1; i < 9; i++) thin.paint(0, i, [255, 246, i < 4 ? 205 : i < 6 ? 150 : 200]);
+  near(readLife(thin.pixels, [2, 60]), [1, 60]);
+  const white = bar(0, 60);
+  for (let i = 1; i < 30; i++) white.paint(0, i, [249, 245, 232]);
+  near(readLife(white.pixels, [8, 60]), [5, 60]);
+  near(readLife(white.pixels, [80, 60]), [null, 60]);
+  for (let i = 30; i < 400; i++) white.paint(0, i, [249, 245, 232]);
+  near(readLife(white.pixels, [8, 60]), [null, 60]);
 });
 
 test('体力が減った場面をまとめ、隠れた一瞬とラウンドの切り替わりを数えない', () => {
@@ -282,6 +292,31 @@ test('体力が減った場面をまとめ、隠れた一瞬とラウンドの�
   ]);
   assert.equal(findDamage(life, 2, 60)[0]!.player, 'opponent');
   assert.equal(findDamage(life, 2, 60)[0]!.time, 4.33);
+});
+
+test('倒した後の演出で背景を体力と読み違えても、減りとラウンドの数に入れない', () => {
+  const life: Life[] = [];
+  const add = (count: number, p1: number | null, p2: number | null) => { for (let i = 0; i < count; i++) life.push([p1, p2]); };
+  add(200, 10, 8);
+  add(200, 10, null); // 400コマ目までに PLAYER2 が倒れる
+  add(100, 64, 16); // 演出の背景
+  add(100, 10, null);
+  add(1, 10, 3); // 切り替わりの一瞬
+  add(200, 100, 100); // 次のラウンド
+  add(200, 80, 100);
+  add(200, null, 100);
+  add(200, 100, 100);
+  const damage = findDamage(life, 1);
+  assert.deepEqual(damage.map(({ player, lost, left }) => [player, lost, left]), [
+    ['opponent', 8, 0], ['self', 20, 80], ['self', 80, 0],
+  ]);
+  assert.deepEqual(findRounds(damage).map(({ winner }) => winner), ['self', 'opponent']);
+});
+
+test('一覧を1件1行で書き、JSON として読める', () => {
+  const result = { a: { b: 1 }, list: [{ time: 1 }, { time: 2 }], empty: [] };
+  assert.deepEqual(JSON.parse(format(result)), result);
+  assert.equal(format(result).split('\n').length, 8);
 });
 
 test('地上の技を、触れた、空振り、反撃されたに分ける', () => {

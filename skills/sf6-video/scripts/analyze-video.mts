@@ -63,6 +63,7 @@ export type Scene = {
 export type Life = [number | null, number | null];
 /** 体力の減り。lost と left は、最大体力に対する割合（%）。 */
 export type Damage = { time: number; end: number; player: 'self' | 'opponent'; lost: number; left: number };
+export type Round = { end: number; winner: 'self' | 'opponent' };
 /** 両者が立ち回っている間に出した地上の技。 */
 export type Poke = { time: number; player: 'self' | 'opponent'; startup: number;
   result: 'touch' | 'whiff' | 'punished' };
@@ -135,7 +136,8 @@ export function readMeter(pixels: Uint8Array): Reading | null {
 }
 
 /** 体力バー（左右をつないだ rgb24 の1行）から、残りの割合を読む。バーが見えない側は null。 */
-export function readLife(pixels: Uint8Array): Life {
+/** last は、前に読めた残り。 */
+export function readLife(pixels: Uint8Array, last: Life = [null, null]): Life {
   return ([0, 1] as const).map(player => {
     // i は画面の中央からの位置。バーの色は位置で決まるので、似た色の背景と区別できる。
     const filled = (i: number) => {
@@ -154,6 +156,16 @@ export function readLife(pixels: Uint8Array): Life {
       length = filled(i) ? length + 1 : 0;
       if (length >= 8) end = i + 1;
     }
+    if (!end && (last[player] ?? 100) <= 30) {
+      // 残りがわずかだと、バーが白く光り、細い線だけになることもある。明るい色は背景と紛れるので、残りが少ないときの、中央から続く短い部分だけを認める。
+      const bright = (i: number) => {
+        const p = (player ? LIFE.pixels + i : LIFE.pixels - 1 - i) * 3;
+        return pixels[p]! > 215 && pixels[p + 1]! > 215;
+      };
+      let i = 3;
+      while (i < LIFE.pixels && bright(i)) i++;
+      if (i >= 8 && i <= LIFE.pixels * 0.3) end = i;
+    }
     return end ? Math.min(100, end / (LIFE.pixels - 5) * 100) : null;
   }) as Life;
 }
@@ -161,6 +173,8 @@ export function readLife(pixels: Uint8Array): Life {
 /** 体力が減った場面を、続けて減った分をまとめて返す。 */
 export function findDamage(life: Life[], player: 1 | 2, offset = 0): Damage[] {
   const found: Damage[] = [];
+  /** 満タンに戻ったコマ。次のラウンドの始まり。 */
+  const refills: [number[], number[]] = [[], []];
   for (const side of [0, 1] as const) {
     const readable = life.flatMap((value, i) => value[side] === null ? [] : [{ frame: i, value: value[side] }]);
     let level: number | null = null;
@@ -187,20 +201,43 @@ export function findDamage(life: Life[], player: 1 | 2, offset = 0): Damage[] {
       const low = values[Math.floor(values.length * 0.7)]!;
       if (window.length < LIFE_HOLD / 3) {
         // 見えたコマが少なければ、判断を後に回す。
-      } else if (level === null || low > level + 1.5) {
-        // ラウンドの切り替わりで増えたら、そこから数え直す。
+      } else if (level === null || (low > level + 1.5 && window.length >= LIFE_HOLD * 0.6)) {
+        // ラウンドの切り替わりで増えたら、そこから数え直す。短い間だけ増えて見えるのは、演出の読み違い。
         level = low;
         current = null;
+        if (low >= 90) refills[side].push(window.find(item => item.value >= 90)!.frame);
       } else if (value < level - 1) lose(window[Math.min(LIFE_TRIM, window.length - 1)]!.frame, value);
       // 残りがなくなるとバーが消える。相手のバーだけが見え続け、次に見えたときに増えていれば、倒されている。
       const next = readable[i + 1];
       const until = next?.frame ?? life.length;
-      if (level === null || level < 1 || until - frame < LIFE_HOLD || (next && next.value <= level + 1.5)) return;
+      if (level === null || level < 1 || until - frame < LIFE_HOLD) return;
+      // 切り替わりの演出は1コマだけ違う値に見えることがあるので、続く0.5秒の中央の値で比べる。
+      const back = readable.slice(i + 1, i + 1 + FPS / 2).filter(item => item.frame < until + FPS / 2).map(item => item.value).sort((a, b) => a - b);
+      if (back.length && back[back.length >> 1]! <= level + 1.5) return;
       const other = life.slice(frame + 1, until).filter(value => value[1 - side] !== null).length;
       if (other >= LIFE_HOLD) lose(frame + 1, 0);
     });
   }
-  return found.map(item => ({ ...item, lost: Math.round(item.lost) })).sort((a, b) => a.time - b.time);
+  // 倒した後の演出では、背景を体力と読み違えやすい。倒された側が満タンに戻るまでの減りは数えない。
+  let over = Infinity;
+  let resume = -Infinity;
+  return found.sort((a, b) => a.time - b.time || a.end - b.end).filter(item => {
+    // 相打ちで同時に倒れたときは、両方を残す。
+    if (item.time > over && item.time < resume) return false;
+    if (item.left === 0) {
+      const side = (item.player === 'self' ? player : 3 - player) - 1;
+      const refill = refills[side]!.find(frame => (frame + offset) / FPS > item.end);
+      over = item.end;
+      resume = refill === undefined ? Infinity : (refill + offset) / FPS;
+    }
+    return true;
+  }).map(item => ({ ...item, lost: Math.round(item.lost) }));
+}
+
+/** 体力がなくなって終わったラウンドと、その勝者。時間切れは含まない。 */
+export function findRounds(damage: Damage[]): Round[] {
+  return damage.filter(item => item.left === 0)
+    .map(item => ({ end: item.end, winner: item.player === 'self' ? 'opponent' : 'self' }));
 }
 
 const isEmpty = (reading: Reading, i: number) => reading[0][i] === 'free' && reading[1][i] === 'free';
@@ -596,6 +633,7 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
   const timeline = new Timeline();
   const offset = Math.round(from * FPS);
   const life: Life[] = [];
+  let last: Life = [null, null];
   const buffer = Buffer.alloc(FRAME_BYTES);
   let filled = 0;
   let frames = 0;
@@ -607,7 +645,9 @@ async function readTimeline(video: string, from: number, to: number): Promise<{ 
       i += size;
       if (filled < FRAME_BYTES) continue;
       timeline.add(offset + frames++, readMeter(buffer));
-      life.push(readLife(buffer.subarray(METER_BYTES)));
+      const now = readLife(buffer.subarray(METER_BYTES), last);
+      last = [now[0] ?? last[0], now[1] ?? last[1]];
+      life.push(now);
       filled = 0;
     }
   }
@@ -719,16 +759,25 @@ async function main(args: string[]): Promise<object> {
   }
   const sections = timeline.sections();
   const offset = Math.round(from * FPS);
+  const damage = findDamage(life, player, offset);
   return {
     video: info,
     coverage: { read: Math.round((1 - hidden / frames) * 1000) / 1000,
       unreadable: gaps(timeline.unreadable),
       unreadableLife: gaps(life.flatMap((value, i) => value[0] !== null || value[1] !== null ? [] : [[i + offset, i + offset] as [number, number]])) },
-    damage: findDamage(life, player, offset),
+    rounds: findRounds(damage),
+    damage,
     pokes: findPokes(sections, player),
     neutral: findNeutral(sections, timeline.unreadable, offset, frames),
     scenes: findScenes(sections, player),
   };
+}
+
+/** 一覧を1件1行で書く。読む量を減らし、途中で切れても1件ずつ読めるようにする。 */
+export function format(result: object): string {
+  return `{\n${Object.entries(result).map(([key, value]) => `  ${JSON.stringify(key)}: ${
+    Array.isArray(value) && value.length ? `[\n${value.map(item => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]` : JSON.stringify(value)
+  }`).join(',\n')}\n}`;
 }
 
 export function isMain(url: string): boolean {
@@ -738,7 +787,7 @@ export function isMain(url: string): boolean {
 
 if (isMain(import.meta.url)) {
   try {
-    console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
+    console.log(format(await main(process.argv.slice(2))));
   } catch (error) {
     const known = error instanceof VideoError;
     console.log(JSON.stringify({ error: known ? error.code : 'unexpected', message: (error as Error).message }));
