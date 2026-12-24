@@ -18,7 +18,7 @@
 
 **Performance Goals**: 約100秒の動画を2分以内に読む。動画を読む回数は1回のまま
 
-**Constraints**: 画像は1試合20枚以下
+**Constraints**: 画像は1試合20枚と、歩きの一覧5枚以下
 
 ## 調査で分かったこと
 
@@ -59,6 +59,7 @@ skills/sf6-coach/SKILL.md       # 動画の依頼を sf6-video へ送る
 |---|---|
 | `damage` | `time`、`player`（`self` か `opponent`）、`lost`（最大体力に対する%）、`left`（残り%）。続けて減った分は1件にまとめる |
 | `pokes` | `time`、`player`、`startup`、`result`（`touch`、`whiff`、`punished`） |
+| `neutral` | 連続技とダウンを除いた立ち回りの区間（始まりと終わりの秒） |
 | `coverage.unreadableLife` | 両者の体力を読めなかった区間 |
 
-`--shots` は1回20枚までにする。`save-video.mts` に `--clips <秒,秒>` を加え、場面の2秒前から4秒後までを `<動画名>_<分>m<秒>s.mp4` に切り出す。
+`--shots` は1回20枚までにする。`--walk <始まり-終わり,…>` は、2秒ごとに立ち位置4コマと本人の入力履歴を並べた一覧を、最大5枚（60秒）作り、`sheets` に `file` と `blocks`（各組の始まりの秒）を返す。`save-video.mts` に `--clips <秒,秒>` を加え、場面の2秒前から4秒後までを `<動画名>_<分>m<秒>s.mp4` に切り出す。

@@ -98,6 +98,11 @@ test('動画の評価を専用のスキルに案内し、推定と本人の報�
   const fix = entry.split('## 直す点')[1].split('\n## ')[0];
   for (const item of ['場面', '原因の仮説', '改善策', '練習方法', '確認方法']) assert.ok(fix.includes('- ' + item + '：'), item);
   assert.ok(entry.includes('## 反映先の案'));
+  // 記録の例は、まとめの時刻から場面の動画へ移動できる。
+  const record = guides[1].split('## 練習記録')[1].split('\n## キャラ対策')[0];
+  assert.match(record, /\[\[#\^ken-0m22\|0:22\]\]/);
+  assert.match(record, /\| \[\[#\^ken-1m05\\\|1:05\]\]/);
+  assert.match(record, /_0m22s\.mp4\]\]\n\n\^ken-0m22\n/);
   // Obsidian は時刻を指定したリンクの途中から再生できない。
   assert.doesNotMatch(guide, /\.mp4#t=/);
   assert.match(read('skills/sf6-coach/references/成長評価.md'), /動画からの推定/);

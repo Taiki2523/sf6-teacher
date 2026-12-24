@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { Timeline, classify, findDamage, findPokes, findScenes, findTool, gaps, readLife, readMeter,
+import { Timeline, classify, findDamage, findNeutral, findPokes, findScenes, findTool, gaps, readLife, readMeter, splitWalk,
   type Life, type State } from '../skills/sf6-video/scripts/analyze-video.mts';
 import { run as saveVideo } from '../skills/sf6-video/scripts/save-video.mts';
 
@@ -290,9 +290,24 @@ test('地上の技を、触れた、空振り、反撃されたに分ける', ()
   assert.deepEqual(pokes('.2 G6 R3 B15 .4', '.8 Y18 .4'), [['self', 7, 'touch']]);
   assert.deepEqual(pokes('.2 G6 R3 B15 .4', '.30'), [['self', 7, 'whiff']]);
   assert.deepEqual(pokes('.2 G6 R3 B8 Y20 .3', '.10 G5 R3 B20 .4'), [['self', 7, 'punished'], ['opponent', 6, 'touch']]);
+  // アーマーや弾無敵のある技は、発生の途中から別の色になる。
+  assert.deepEqual(pokes('.2 G7 P19 R4 B8 .4', '.44'), [['self', 27, 'whiff']]);
+  assert.deepEqual(pokes('.30 Y20 .4', '.4 P25 R4 B17 .4'), [['opponent', 26, 'touch']]);
   // 起き上がりの途中や空中の相手への技と、連続技の途中は、地上戦に数えない。
   assert.deepEqual(pokes('.2 G6 R3 B15 .4', 'Y12 .18'), []);
   assert.deepEqual(pokes('.2 G6 R3 B15 .4', 'C30'), []);
+});
+
+test('立ち回りの区間から、連続技とダウンと読めない範囲を除き、2秒ずつに分ける', () => {
+  const sections = play('.10 G6 R3 B15 .100', '.19 Y60 .55').sections();
+  const start = sections[0]![0]!.frame;
+  // 60コマのやられを除くと、前は短すぎて残らない。
+  const [range, ...rest] = findNeutral(sections, [], 0, 400);
+  assert.equal(rest.length, 0);
+  assert.ok(Math.abs(range![0] - (start + 79) / 60) < 0.2, String(range));
+  assert.deepEqual(findNeutral(sections, [[250, 399]], 0, 400)[0]![1], 4.1);
+  assert.deepEqual(findNeutral([], [], 600, 120), [[10, 12]]);
+  assert.deepEqual(splitWalk([[10, 14.4], [20, 23], [30, 31.5]]), [10, 12, 20, 21, 30]);
 });
 
 test('ffmpeg を PATH と WinGet のリンクから探し、作業フォルダからは探さない', t => {
@@ -315,6 +330,7 @@ test('解析の失敗を理由つきの JSON で返す', t => {
     [['--video', path.join(home, 'なし.mp4'), '--player', '1'], 'video-not-found'],
     [['--video', video], 'player-required'],
     [['--video', video, '--unknown'], 'invalid-argument'],
+    [['--video', video, '--walk', '1-2'], 'player-required'],
     [['--video', video, '--player', '1'], 'ffmpeg-not-found'],
   ] as const) {
     const result = spawnSync(process.execPath, [analyze, ...args], { encoding: 'utf8', env });

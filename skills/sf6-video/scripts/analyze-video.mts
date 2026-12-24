@@ -32,6 +32,9 @@ const ROW_Y = [42, 83] as const;
 const BORDER_Y = [37, 65, 76, 104] as const;
 const FPS = 60;
 const MAX_SHOTS = 20;
+// 立ち回りの一覧。2秒ごとの1組を、横2組、縦3組で1枚にする。
+const BLOCK = { seconds: 2, perSheet: 6 };
+const MAX_SHEETS = 5;
 // 技が当たったときの一瞬の停止より長い時間。
 const REST = 30;
 
@@ -392,12 +395,16 @@ function runs(cells: Cell[], player: 'p1' | 'p2'): Run[] {
 
 type Attack = { from: number; startup: number; active: number; end: number };
 
-/** 発生の後に持続が続く並びを、攻撃とみなす。無敵のある技は、発生が白く表示される。 */
+/** 発生の後に持続が続く並びを、攻撃とみなす。無敵のある技は白く、アーマーや弾無敵のある技は途中から別の色で表示される。 */
 function attacks(list: Run[]): Attack[] {
   return list.flatMap((run, i) => {
-    const next = list[i + 1];
-    if ((run.state !== 'startup' && run.state !== 'unknown') || next?.state !== 'active') return [];
-    return [{ from: run.from, startup: run.to - run.from + 1, active: next.from, end: next.to }];
+    let first = i - 1;
+    if (run.state !== 'active' || !['startup', 'other', 'unknown'].includes(list[first]?.state ?? '')) return [];
+    if (list[first]!.state !== 'unknown') {
+      while (['startup', 'other'].includes(list[first - 1]?.state ?? '')) first--;
+    }
+    const from = list[first]!.from;
+    return [{ from, startup: run.from - from + 1, active: run.from, end: run.to }];
   });
 }
 
@@ -505,6 +512,29 @@ export function findPokes(sections: Cell[][], player: 1 | 2): Poke[] {
   return found.sort((a, b) => a.time - b.time);
 }
 
+/** 連続技とダウンを除いた、立ち回りの区間（秒）を返す。歩きと間合いを画像で見る範囲に使う。 */
+export function findNeutral(sections: Cell[][], unreadable: [number, number][], from: number, frames: number): [number, number][] {
+  const busy = new Uint8Array(frames);
+  const mark = (start: number, end: number) => { busy.fill(1, Math.max(0, start - from), Math.max(0, end - from)); };
+  for (const [start, end] of unreadable) mark(start, end + 1);
+  for (const cells of sections) {
+    for (const player of ['p1', 'p2'] as const) {
+      for (const run of runs(cells, player)) {
+        // 弾をガードした程度の短い硬直は、近づき方を見るために残す。
+        if (run.state === 'stun' && run.to - run.from >= 40) mark(cells[run.from]!.frame, cells[run.to - 1]!.frame + 1);
+      }
+    }
+  }
+  const found: [number, number][] = [];
+  for (let i = 0; i < frames; i++) {
+    if (busy[i]) continue;
+    const start = i;
+    while (i < frames && !busy[i]) i++;
+    if (i - start >= FPS * 1.5) found.push([start, i]);
+  }
+  return found.map(([start, end]) => [Math.ceil((start + from) / FPS * 10) / 10, Math.floor((end + from) / FPS * 10) / 10]);
+}
+
 /** 読めなかったコマを秒にする。短くても場面の途中なら見落とすので省かず、近いものをまとめる。 */
 export function gaps(unreadable: [number, number][]): [number, number][] {
   const merged: [number, number][] = [];
@@ -600,6 +630,38 @@ function makeShots(video: string, times: number[], out: string): string[] {
   });
 }
 
+/** 立ち回りの区間を2秒ずつに分ける。残りが1秒以上なら、前の組と重ねて1組にする。1秒未満なら省く。 */
+export function splitWalk(ranges: [number, number][]): number[] {
+  return ranges.flatMap(([from, to]) => {
+    const count = Math.max(1, Math.floor((to - from) / BLOCK.seconds + 0.5));
+    return Array.from({ length: count }, (_, i) =>
+      Math.max(0, Math.round(Math.min(from + i * BLOCK.seconds, Math.max(from, to - BLOCK.seconds)) * 10) / 10));
+  });
+}
+
+/** 立ち位置（0.5秒ごとに4コマ）と、その終わりの入力履歴を並べた一覧を作る。 */
+function makeSheets(video: string, starts: number[], player: 1 | 2, out: string): { file: string; blocks: number[] }[] {
+  fs.mkdirSync(out, { recursive: true });
+  const sheets: { file: string; blocks: number[] }[] = [];
+  for (let i = 0; i < starts.length; i += BLOCK.perSheet) {
+    const blocks = starts.slice(i, i + BLOCK.perSheet);
+    const file = path.join(out, `walk-${sheets.length + 1}.jpg`);
+    const filter = blocks.map((_, k) => `[${k}:v]fps=${FPS},scale=1920:1080,split[a${k}][b${k}];`
+      + `[a${k}]select='not(mod(n,${FPS / 2}))',scale=480:270,tile=2x2:nb_frames=4,trim=end_frame=1[c${k}];`
+      + `[b${k}]select='eq(n,${BLOCK.seconds * FPS - 6})',crop=150:660:${player === 1 ? 35 : 1735}:225,scale=122:540,trim=end_frame=1[d${k}];`
+      + `[c${k}][d${k}]hstack,setsar=1,setpts=0[e${k}];`).join('')
+      + blocks.map((_, k) => `[e${k}]`).join('') + `concat=n=${blocks.length},tile=2x3:padding=8`;
+    const result = spawnSync(findTool('ffmpeg'), ['-v', 'error', '-nostdin', '-y',
+      ...blocks.flatMap(start => ['-ss', String(start), '-t', String(BLOCK.seconds + 0.2), '-i', video]),
+      '-an', '-filter_complex', filter, '-frames:v', '1', '-q:v', '3', file], { encoding: 'utf8' });
+    if (result.status !== 0 || !fs.existsSync(file)) {
+      throw new VideoError('unsupported-video', '立ち回りの一覧を作れません。' + (result.stderr ?? '').trim());
+    }
+    sheets.push({ file, blocks });
+  }
+  return sheets;
+}
+
 function seconds(text: string | undefined, name: string, fallback: number, limit: number): number {
   if (text === undefined) return fallback;
   const value = Number(text);
@@ -613,7 +675,7 @@ async function main(args: string[]): Promise<object> {
   let values;
   try {
     ({ values } = parseArgs({ args, options: { video: { type: 'string' }, player: { type: 'string' },
-      from: { type: 'string' }, to: { type: 'string' }, shots: { type: 'string' }, out: { type: 'string' } } }));
+      from: { type: 'string' }, to: { type: 'string' }, shots: { type: 'string' }, walk: { type: 'string' }, out: { type: 'string' } } }));
   } catch (error) {
     throw new VideoError('invalid-argument', (error as Error).message);
   }
@@ -631,6 +693,22 @@ async function main(args: string[]): Promise<object> {
     if (times.length > MAX_SHOTS) throw new VideoError('invalid-argument', `画像は1回${MAX_SHOTS}枚までです。`);
     return { video: info, shots: makeShots(video, times, path.resolve(values.out)) };
   }
+  const player = Number(values.player) as 1 | 2;
+  if (values.walk !== undefined) {
+    if (!values.out) throw new VideoError('invalid-argument', '--out に画像の置き場所を指定してください。');
+    const ranges = values.walk.split(',').map(text => {
+      const [start, end, extra] = text.split('-').map(value => seconds(value, '--walk', 0, info.seconds));
+      if (end === undefined || extra !== undefined || end <= start!) {
+        throw new VideoError('invalid-argument', '--walk には、始まり-終わりの秒をカンマ区切りで指定してください。');
+      }
+      return [start!, end] as [number, number];
+    });
+    const starts = splitWalk(ranges);
+    if (starts.length > MAX_SHEETS * BLOCK.perSheet) {
+      throw new VideoError('invalid-argument', `立ち回りの一覧は、合計${MAX_SHEETS * BLOCK.perSheet * BLOCK.seconds}秒までです。長い区間から選んでください。`);
+    }
+    return { video: info, sheets: makeSheets(video, starts, player, path.resolve(values.out)) };
+  }
   const from = seconds(values.from, '--from', 0, info.seconds);
   const to = seconds(values.to, '--to', info.seconds, info.seconds);
   if (to <= from) throw new VideoError('invalid-argument', '--to は --from より後にしてください。');
@@ -639,7 +717,6 @@ async function main(args: string[]): Promise<object> {
   if (hidden === frames || !timeline.cells.length) {
     throw new VideoError('meter-not-found', 'フレームメーターが見つかりません。');
   }
-  const player = Number(values.player) as 1 | 2;
   const sections = timeline.sections();
   const offset = Math.round(from * FPS);
   return {
@@ -649,6 +726,7 @@ async function main(args: string[]): Promise<object> {
       unreadableLife: gaps(life.flatMap((value, i) => value[0] !== null || value[1] !== null ? [] : [[i + offset, i + offset] as [number, number]])) },
     damage: findDamage(life, player, offset),
     pokes: findPokes(sections, player),
+    neutral: findNeutral(sections, timeline.unreadable, offset, frames),
     scenes: findScenes(sections, player),
   };
 }
