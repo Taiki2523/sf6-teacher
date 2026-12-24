@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { Timeline, classify, findScenes, findTool, readMeter, type State } from '../skills/sf6-coach/scripts/analyze-video.mts';
+import { Timeline, classify, findScenes, findTool, gaps, readMeter, type State } from '../skills/sf6-coach/scripts/analyze-video.mts';
 import { run as saveVideo } from '../skills/sf6-coach/scripts/save-video.mts';
 
 const { project, temporaryHome } = createRequire(import.meta.url)('./helpers.js') as
@@ -109,7 +109,21 @@ test('メーターが最初に戻るか隠れたら、区切りをまたいで�
   assert.deepEqual(timeline.unreadable, [[100, 101]]);
 });
 
+test('両者が動けるまま75コマ以上たった後の、最初の行動を失わない', () => {
+  for (const free of [74, 75, 76, 79, 80]) {
+    const timeline = play(`.${free} G4 R3 B8 .2`, `.${free} .17`);
+    const own = states(timeline, 'p1');
+    assert.match(own, /GGGGRRRBBBBBBBB/, `${free}コマ`);
+    assert.equal(timeline.cells.filter(cell => cell.p1 !== 'free').length, 15, `${free}コマ`);
+  }
+});
+
 test('メーターがない画面は読まない', () => {
+  // 暗転や暗い背景は、枠だけでなくマスの区切りがないことで見分ける。
+  const dark = new Uint8Array(WIDTH * HEIGHT * 3).fill(12);
+  assert.equal(readMeter(dark), null);
+  for (let y = 38; y < 64; y++) for (let x = 10; x < 23; x++) dark.set([0, 184, 151], (y * WIDTH + x) * 3);
+  assert.equal(readMeter(dark), null);
   assert.equal(readMeter(new Uint8Array(WIDTH * HEIGHT * 3).fill(130)), null);
 });
 
@@ -138,6 +152,11 @@ test('確定反撃の遅れ、成功、出さなかった場面を分ける', ()
   assert.equal(cut.result, 'unknown');
   assert.equal(cut.advantage, null);
   assert.deepEqual(cut.unknown, ['advantage']);
+});
+
+test('読めなかった短い区間も、まとめて伝える', () => {
+  assert.deepEqual(gaps([[60, 60], [80, 82], [300, 420]]), [[1, 1.4], [5, 7.1]]);
+  assert.deepEqual(gaps([]), []);
 });
 
 test('対空と起き上がりの候補を出す', () => {
@@ -229,10 +248,10 @@ test('Git の対象なら何もコピーせず、設定も変えない', t => {
 });
 
 test('一部の動画だけが Git の対象から外れていれば、コピーしない', t => {
-  for (const ignore of ['/動画/2026-01-02_ケン.mp4\n', '/動画/*\n!/動画/2026-01-02_ケン_2.mp4\n']) {
+  for (const ignore of ['/動画/2026-01-02_ケン.mp4\n', '*.mp4\n/動画/sf6-teacher-check\n', '/動画/*\n!/動画/2026-01-02_ケン_2.mp4\n']) {
     const { home, vault, save } = vaultWith(t, ignore);
     save();
-    const another = path.join(home, '録画 2.mp4');
+    const another = path.join(home, '録画 3.mp4');
     fs.writeFileSync(another, 'match-2');
     assert.equal(save(another)['error'], 'not-ignored');
     assert.equal(fs.existsSync(path.join(vault, '動画', '2026-01-02_ケン_2.mp4')), false);

@@ -71,6 +71,24 @@ export function readMeter(pixels: Uint8Array): Reading | null {
     }
   }
   if (dark < BORDER_Y.length * COLUMNS * 0.9) return null;
+  // 暗転や暗い背景と分けるため、空きのマスにも残る、マスの間の黒い線を確かめる。
+  const brightness = (x: number, y: number) => {
+    let sum = 0;
+    for (let dy = 0; dy < 20; dy += 2) {
+      const p = ((y + dy) * AREA.width + x) * 3;
+      sum += Math.max(pixels[p]!, pixels[p + 1]!, pixels[p + 2]!);
+    }
+    return sum / 10;
+  };
+  let lines = 0;
+  for (const y of ROW_Y) {
+    for (let i = 1; i < COLUMNS; i++) {
+      const x = FIRST_X + i * PITCH;
+      if (brightness(x + 6, y) - brightness(x, y) >= 4) lines++;
+    }
+  }
+  // 手元の録画では、メーターがあれば4割以上、暗転なら2割未満だった。
+  if (lines < ROW_Y.length * (COLUMNS - 1) * 0.3) return null;
   const middle = (x: number, y: number, channel: number) => {
     const values: number[] = [];
     for (let dy = 0; dy < 4; dy++) {
@@ -131,7 +149,7 @@ export class Timeline {
         // 書かれた先頭の次には、両方の段に空きのマスが1つ出る。
         if (distance >= 1 && distance <= 4) advance = Math.max(advance, isEmpty(now, i) ? distance - 1 : distance);
       }
-      if (!advance) advance = this.#jump(now, changed);
+      if (!advance) advance = this.#jump(now, before, changed);
       // 2周目に入ると前の周がまとめて暗くなり、書かれていないマスも変わったように見える。
       else if (changed.length > 10) advance = 1;
       // メーターは1コマに1マスずつ進む。速すぎる変化は、暗転などをメーターと読み違えたもの。
@@ -146,11 +164,13 @@ export class Timeline {
   }
 
   /** 両者が動ける間に進んだ空きのマスは変化が見えない。次の変化までが空きなら、その分を進める。 */
-  #jump(now: Reading, changed: number[]): number {
-    for (let distance = 5; distance < COLUMNS - 5; distance++) {
+  #jump(now: Reading, before: Reading, changed: number[]): number {
+    // 書いたマスがまだなければ、直前のマスの読み直しと紛れないので、1周分まで調べる。
+    const fresh = this.cells.length === this.#sectionStart;
+    for (let distance = 5; distance < COLUMNS - 5 || (fresh && distance <= COLUMNS); distance++) {
       const i = (this.#column + distance) % COLUMNS;
       if (isEmpty(now, i)) continue;
-      return changed.includes(i) ? distance : 0;
+      return changed.includes(i) && (distance < COLUMNS - 5 || isEmpty(before, i)) ? distance : 0;
     }
     return 0;
   }
@@ -315,6 +335,17 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
     .map((scene, i) => ({ id: 's' + String(i + 1).padStart(2, '0'), ...scene }));
 }
 
+/** 読めなかったコマを秒にする。短くても場面の途中なら見落とすので省かず、近いものをまとめる。 */
+export function gaps(unreadable: [number, number][]): [number, number][] {
+  const merged: [number, number][] = [];
+  for (const [from, to] of unreadable) {
+    const last = merged.at(-1);
+    if (last && from - last[1] <= FPS / 2) last[1] = to;
+    else merged.push([from, to]);
+  }
+  return merged.map(([from, to]) => [Math.floor(from / FPS * 10) / 10, Math.ceil((to + 1) / FPS * 10) / 10]);
+}
+
 /** 導入の直後は PATH に反映されないので、WinGet のリンクの場所も探す。 */
 export function findTool(name: 'ffmpeg' | 'ffprobe', env = process.env): string {
   const file = process.platform === 'win32' ? name + '.exe' : name;
@@ -432,12 +463,10 @@ async function main(args: string[]): Promise<object> {
   if (hidden === frames || !timeline.cells.length) {
     throw new VideoError('meter-not-found', 'フレームメーターが見つかりません。');
   }
-  const round = (frame: number) => Math.round(frame / FPS * 10) / 10;
   return {
     video: info,
     coverage: { read: Math.round((1 - hidden / frames) * 1000) / 1000,
-      // 一瞬の乱れは省き、見ていない範囲として伝えるべき長さだけを返す。
-      unreadable: timeline.unreadable.filter(([a, b]) => b - a >= FPS / 2).map(([a, b]) => [round(a), round(b + 1)]) },
+      unreadable: gaps(timeline.unreadable) },
     scenes: findScenes(timeline.sections(), Number(values.player) as 1 | 2),
   };
 }

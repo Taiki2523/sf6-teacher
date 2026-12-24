@@ -56,8 +56,8 @@ function save(args: string[], limit: number): object {
 
   const extension = path.extname(video).toLowerCase();
   const folder = path.join(vault, FOLDER);
-  // 特定の名前だけが外れている場合を除くため、フォルダ全体を代表する名前でも確かめる。
-  checkIgnored(vault, 'sf6-teacher-check');
+  // 特定の名前だけが外れている場合を除くため、フォルダ自体（末尾が /）も確かめる。
+  checkIgnored(vault, '');
   const list = () => !fs.existsSync(folder) ? [] : fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile())
     .map(entry => ({ name: entry.name, stat: fs.statSync(path.join(folder, entry.name)) }));
 
