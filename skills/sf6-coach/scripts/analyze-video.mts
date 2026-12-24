@@ -199,7 +199,10 @@ export class Timeline {
         for (const run of runs(section, player)) {
           // 数字は最大3マスに重なる。長い白は別の状態なので補わない。
           if (run.state !== 'unknown' || run.to - run.from > 3 || run.from === 0) continue;
-          for (let i = run.from; i < run.to; i++) section[i]![player] = section[run.from - 1]![player];
+          const previous = section[run.from - 1]![player];
+          // 持続の直前の白は、無敵のある技の発生なので残す。
+          if (section[run.to]?.[player] === 'active' && !['startup', 'active', 'air'].includes(previous)) continue;
+          for (let i = run.from; i < run.to; i++) section[i]![player] = previous;
         }
         // 圧縮や数字の縁による短い読み違いを、前後のつながりから直す。空きと持続は、実際に1マスだけのことがある。
         const list = runs(section, player);
@@ -262,7 +265,7 @@ export function findScenes(sections: Cell[][], player: 1 | 2): Scene[] {
       if (advantage < 4) continue;
       const attack = ownAttacks.find(a => a.from >= run.to && a.from <= end + 10);
       const pressed = own.find(r => r.from >= run.to && r.from <= end + 10 && r.state !== 'free');
-      const unknown = pressed && ['unknown', 'other'].includes(pressed.state) ? ['wait', 'startup'] : [];
+      const unknown = pressed && pressed.from !== attack?.from && ['unknown', 'other'].includes(pressed.state) ? ['wait', 'startup'] : [];
       // メーターが先に止まると、相手の硬直がどこまで続いたか分からない。
       const cut = end >= cells.length;
       if (cut) unknown.push('advantage');

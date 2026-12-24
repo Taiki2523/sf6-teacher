@@ -130,6 +130,9 @@ test('確定反撃の遅れ、成功、出さなかった場面を分ける', ()
     { result: 'in-time', advantage: 13, wait: 6, startup: 7, late: null });
   assert.deepEqual(pick(scene('Y20 .36 G4', 'R8 B25 .27')),
     { result: 'none', advantage: 13, wait: null, startup: null, late: null });
+  // 無敵のある技は、発生が白く表示される。
+  assert.deepEqual(pick(scene('Y20 .2 ?2 R3 B13', 'R5 B23 .12')),
+    { result: 'in-time', advantage: 8, wait: 2, startup: 3, late: null });
   // 相手の硬直の途中で読めなくなったら、有利フレームを推測しない。
   const cut = scene('Y20 .10', 'R8 B22');
   assert.equal(cut.result, 'unknown');
@@ -223,6 +226,17 @@ test('Git の対象なら何もコピーせず、設定も変えない', t => {
   assert.deepEqual([save()['code'], save()['error']], [1, 'not-ignored']);
   assert.equal(fs.existsSync(path.join(vault, '動画')), false);
   assert.equal(fs.readFileSync(path.join(vault, '.gitignore'), 'utf8'), '/.trash/\n');
+});
+
+test('一部の動画だけが Git の対象から外れていれば、コピーしない', t => {
+  for (const ignore of ['/動画/2026-01-02_ケン.mp4\n', '/動画/*\n!/動画/2026-01-02_ケン_2.mp4\n']) {
+    const { home, vault, save } = vaultWith(t, ignore);
+    save();
+    const another = path.join(home, '録画 2.mp4');
+    fs.writeFileSync(another, 'match-2');
+    assert.equal(save(another)['error'], 'not-ignored');
+    assert.equal(fs.existsSync(path.join(vault, '動画', '2026-01-02_ケン_2.mp4')), false);
+  }
 });
 
 test('上限を超えたら古い順に示し、何も消さない', t => {

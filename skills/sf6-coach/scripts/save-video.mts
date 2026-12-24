@@ -26,7 +26,7 @@ function checkIgnored(vault: string, name: string): void {
   const result = spawnSync('git', ['-C', vault, 'check-ignore', '-q', '--', `${FOLDER}/${name}`], { encoding: 'utf8' });
   if (result.status === 0) return;
   if (result.status === 1) {
-    throw new VideoError('not-ignored', `保管庫の .gitignore に /${FOLDER}/ がないため、コピーしていません。`);
+    throw new VideoError('not-ignored', `${FOLDER}フォルダが Git の対象から外れていないため、コピーしていません。`);
   }
   throw new VideoError('git-failed', 'Git で確認できないため、コピーしていません。' + (result.stderr ?? '').trim());
 }
@@ -56,9 +56,9 @@ function save(args: string[], limit: number): object {
 
   const extension = path.extname(video).toLowerCase();
   const folder = path.join(vault, FOLDER);
-  checkIgnored(vault, `${date}_${opponent}${extension}`);
-  fs.mkdirSync(folder, { recursive: true });
-  const list = () => fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile())
+  // 特定の名前だけが外れている場合を除くため、フォルダ全体を代表する名前でも確かめる。
+  checkIgnored(vault, 'sf6-teacher-check');
+  const list = () => !fs.existsSync(folder) ? [] : fs.readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile())
     .map(entry => ({ name: entry.name, stat: fs.statSync(path.join(folder, entry.name)) }));
 
   const before = list();
@@ -66,14 +66,17 @@ function save(args: string[], limit: number): object {
   const sum = same.length ? digest(video) : '';
   let name = same.find(file => digest(path.join(folder, file.name)) === sum)?.name;
   const reused = name !== undefined;
+  if (name) checkIgnored(vault, name);
   if (!name) {
-    const { bavail, bsize } = fs.statfsSync(folder);
+    const { bavail, bsize } = fs.statfsSync(vault);
     if (bavail * bsize < source.size) throw new VideoError('no-space', '空き容量が足りないため、コピーしていません。');
     const used = new Set(before.map(file => file.name.toLowerCase()));
     for (let i = 1; !name; i++) {
       const candidate = `${date}_${opponent}${i === 1 ? '' : '_' + i}${extension}`;
       if (!used.has(candidate.toLowerCase())) name = candidate;
     }
+    checkIgnored(vault, name);
+    fs.mkdirSync(folder, { recursive: true });
     const target = path.join(folder, name);
     try {
       fs.copyFileSync(video, target, fs.constants.COPYFILE_EXCL);
