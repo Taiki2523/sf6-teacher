@@ -2,7 +2,7 @@
 
 ## 概要
 
-Windows で Node.js 18 以降と Git 2.28 以降を使う。Claude Code と Codex の片方だけを使う場合も、両方に共通のスキルを入れる。
+Windows で Node.js 22.18 以降と Git 2.28 以降を使う。Claude Code と Codex の片方だけを使う場合も、両方に共通のスキルを入れる。
 
 ## 振る舞い
 
@@ -34,3 +34,4 @@ MIT ライセンスと同梱資料の許諾文を案内し、カプコン非公�
 ## 由来
 
 - `20261223-213238-public-install`
+- `20261224-125420-video-evaluation`
