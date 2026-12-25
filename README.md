@@ -24,7 +24,7 @@ Windows 専用です。Claude Code か Codex に、練習を手伝う4つのス�
 | [Git](https://git-scm.com/downloads/win) | スキルの取得と記録の保存 | `git --version` で 2.28 以降 |
 | [Obsidian](https://obsidian.md/download) | 保管庫の表示 | アプリを起動できる |
 
-4つとも確認できたら次に進みます。
+確認できたら次に進みます。Node.js、Git、Obsidian は、保管庫を作る前に AI も点検します。
 
 ## 入れる
 
@@ -45,6 +45,8 @@ Claude Code か Codex で新しい会話を始めます。リュウで始める�
 
 - Claude Code なら `/sf6-setup リュウの保管庫を作って`
 - Codex なら `$sf6-setup リュウの保管庫を作って`
+
+最初に AI が Node.js、Git、Obsidian を点検します。足りないものがあれば入れ方を案内し、了承したものだけを導入します。導入後に見つからないと言われたら、Claude Code や Codex を開き直して、もう一度頼みます。
 
 クラシックかモダンか、今のランクと目標を伝えます。未定の項目は空欄で構いません。提案された保存先を確認してから、作成を頼みます。
 

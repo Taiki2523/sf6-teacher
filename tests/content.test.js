@@ -52,6 +52,20 @@ test('困ったときの見出しと導入時の表示が一致する', () => {
   assert.ok(read('bin/install.js').includes('飛ばしました'));
 });
 
+test('環境の点検の条件と入手先が、README、手順書、スクリプトで一致する', () => {
+  const setup = read('skills/sf6-setup/SKILL.md');
+  const script = read('skills/sf6-setup/scripts/check-env.ps1');
+  assert.ok(setup.indexOf('scripts/check-env.ps1') < setup.indexOf('scripts/new-vault.ps1'));
+  for (const [software, id, version] of [
+    ['Node.js', 'OpenJS.NodeJS.LTS', '22.18'], ['Git', 'Git.Git', '2.28'], ['Obsidian', 'Obsidian.Obsidian'],
+  ]) {
+    const [, site, row] = readme.match(new RegExp(`\\| \\[${software}\\]\\((\\S+)\\)(.+)`));
+    const guide = setup.split('\n').find(line => line.startsWith(`| ${software} |`));
+    assert.ok(guide?.includes(site) && guide.includes('`winget install --id ' + id + ' -e`'), software);
+    if (version) assert.ok(row.includes(version) && script.includes(`'${version}'`), software);
+  }
+});
+
 test('作成時と作成後でコンボ候補と Git 保存の手順を共有する', () => {
   for (const skill of ['sf6-setup', 'sf6-coach']) {
     const dir = path.join(project, 'skills', skill);
