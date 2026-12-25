@@ -41,6 +41,10 @@ for ($p = Split-Path -Parent $target; $p; $p = Split-Path -Parent $p) {
     if (Test-Path -LiteralPath (Join-Path $p '.git')) { Fail "$p is a Git repository. Choose a folder outside it" }
 }
 
+# Without a usable Git the vault could not keep its records, so stop before creating anything.
+$git = (& (Join-Path $PSScriptRoot 'check-env.ps1') | Out-String | ConvertFrom-Json).git
+if ($git.status -ne 'ok') { Fail "Git $($git.required) or later is required ($($git.status) $($git.version))" }
+
 [void](New-Item -ItemType Directory -Force -Path $target)
 foreach ($f in Get-ChildItem -LiteralPath $skeleton -Recurse -File -Force) {
     $name = $f.FullName.Substring($skeleton.Length + 1)
