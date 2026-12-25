@@ -7,5 +7,5 @@
 - [x] T003 [US1] `SKILL.md` に点検と案内の手順を加える per FR-002〜FR-005
 - [x] T004 `tests/vault.test.js` と `tests/content.test.js` に SC-001、SC-002、条件の一致の確認を加える
 - [x] T005 `README.md`、`CHANGELOG.md`、`version` を直す
-- [ ] T006 Windows の CI で検証する
+- [x] T006 Windows の CI で検証する
 - [ ] T007 永続仕様に反映し、アーカイブする（利用者の確認後）
