@@ -516,6 +516,20 @@ test('直下の動画を試合ごとのフォルダに移し、ほかのファ�
   assert.equal(fs.readFileSync(video, 'utf8'), 'match-1');
 });
 
+test('立ち回りの一覧は、--detail を付けたときだけ30組を超えて作る', t => {
+  const home = temporaryHome(t);
+  const video = path.join(home, 'long.mp4');
+  if (spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=320x180:r=60:d=64', '-preset', 'ultrafast', video]).status !== 0) {
+    return t.skip('ffmpeg がない');
+  }
+  const walk = (...extra: string[]) => spawnSync(process.execPath, [analyze, '--video', video, '--player', '1',
+    '--walk', '0-62', '--out', path.join(home, 'walk'), ...extra], { encoding: 'utf8' });
+  assert.equal(JSON.parse(walk().stdout).error, 'invalid-argument');
+  const { sheets } = JSON.parse(walk('--detail').stdout) as { sheets: { blocks: number[] }[] };
+  assert.equal(sheets.length, 6);
+  assert.equal(sheets.flatMap(sheet => sheet.blocks).at(-1), 60);
+});
+
 test('短い動画の時刻の指定が誤っていれば、何もコピーしない', t => {
   const { vault, video } = vaultWith(t, '/動画/\n');
   for (const clips of ['', '1,', '-1', 'abc', Array(21).fill('1').join(',')]) {

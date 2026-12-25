@@ -728,7 +728,8 @@ async function main(args: string[]): Promise<object> {
   let values;
   try {
     ({ values } = parseArgs({ args, options: { video: { type: 'string' }, player: { type: 'string' },
-      from: { type: 'string' }, to: { type: 'string' }, shots: { type: 'string' }, walk: { type: 'string' }, out: { type: 'string' } } }));
+      from: { type: 'string' }, to: { type: 'string' }, shots: { type: 'string' }, walk: { type: 'string' },
+      detail: { type: 'boolean' }, out: { type: 'string' } } }));
   } catch (error) {
     throw new VideoError('invalid-argument', (error as Error).message);
   }
@@ -757,8 +758,9 @@ async function main(args: string[]): Promise<object> {
       return [start!, end] as [number, number];
     });
     const starts = splitWalk(ranges, info.seconds);
-    if (starts.length > MAX_SHEETS * BLOCK.perSheet) {
-      throw new VideoError('invalid-argument', `立ち回りの一覧は、2秒ずつの組で${MAX_SHEETS * BLOCK.perSheet}組までです（指定は${starts.length}組。2秒未満の区間も1組）。長い区間から選んでください。`);
+    // --detail は、本人が枚数を了承したときだけ付ける。
+    if (!values.detail && starts.length > MAX_SHEETS * BLOCK.perSheet) {
+      throw new VideoError('invalid-argument', `立ち回りの一覧は、2秒ずつの組で${MAX_SHEETS * BLOCK.perSheet}組までです（指定は${starts.length}組。2秒未満の区間も1組）。長い区間から選ぶか、本人が枚数を了承していれば --detail を付けてください。`);
     }
     return { video: info, sheets: makeSheets(video, starts, player, path.resolve(values.out)) };
   }
@@ -773,6 +775,7 @@ async function main(args: string[]): Promise<object> {
   const sections = timeline.sections();
   const offset = Math.round(from * FPS);
   const damage = findDamage(life, player, offset);
+  const neutral = findNeutral(sections, timeline.unreadable, offset, frames);
   return {
     video: info,
     coverage: { read: Math.round((1 - hidden / frames) * 1000) / 1000,
@@ -781,7 +784,8 @@ async function main(args: string[]): Promise<object> {
     rounds: findRounds(damage),
     damage,
     pokes: findPokes(sections, player),
-    neutral: findNeutral(sections, timeline.unreadable, offset, frames),
+    neutral,
+    walkSheets: Math.ceil(splitWalk(neutral, info.seconds).length / BLOCK.perSheet),
     scenes: findScenes(sections, player),
   };
 }
